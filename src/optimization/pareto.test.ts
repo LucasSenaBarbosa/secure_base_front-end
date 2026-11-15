@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   bestSolution,
+  bestWithinCost,
+  costSteps,
   dominates,
+  fieldDomId,
   filterSolutions,
+  isCandidateActionable,
+  missingFields,
   missingInputs,
+  solutionSummary,
   moveSensor,
   placeSensor,
   placementError,
@@ -95,10 +101,73 @@ describe('edição da configuração manual', () => {
   });
 });
 
+describe('isCandidateActionable', () => {
+  const placed = [{ candidate_id: 'teto', sensor_type_id: 'pir' }];
+
+  it('posicionar: destaca só onde o tipo escolhido é permitido', () => {
+    expect(isCandidateActionable(layout, [], 'teto', 'place', 'vib', null)).toBe(false);
+    expect(isCandidateActionable(layout, [], 'batente', 'place', 'vib', null)).toBe(true);
+    expect(isCandidateActionable(layout, [], 'batente', 'place', null, null)).toBe(false);
+  });
+
+  it('remover: só pontos com sensor', () => {
+    expect(isCandidateActionable(layout, placed, 'teto', 'remove', 'pir', null)).toBe(true);
+    expect(isCandidateActionable(layout, placed, 'batente', 'remove', 'pir', null)).toBe(false);
+  });
+
+  it('mover: primeiro a origem com sensor, depois um destino livre compatível', () => {
+    expect(isCandidateActionable(layout, placed, 'teto', 'move', null, null)).toBe(true);
+    expect(isCandidateActionable(layout, placed, 'batente', 'move', null, null)).toBe(false);
+    expect(isCandidateActionable(layout, placed, 'batente', 'move', null, 'teto')).toBe(true);
+    const vibPlaced = [{ candidate_id: 'batente', sensor_type_id: 'vib' }];
+    expect(isCandidateActionable(layout, vibPlaced, 'teto', 'move', null, 'batente')).toBe(false);
+  });
+});
+
 describe('missingInputs', () => {
   it('lista orçamento e custos vazios apenas dos tipos usados por candidatos', () => {
     expect(missingInputs(layout)).toEqual(['Custo unitário — Vibração']);
     expect(missingInputs({ ...layout, budget: null })).toContain('Orçamento');
+  });
+});
+
+describe('missingFields', () => {
+  it('devolve a chave de cada campo vazio para o atalho na tela', () => {
+    expect(missingFields({ ...layout, budget: null })).toEqual([
+      { key: 'budget', label: 'Orçamento' },
+      { key: 'unit_cost:vib', label: 'Custo unitário — Vibração' },
+    ]);
+    expect(missingFields({ ...layout, sensor_types: layout.sensor_types.map((t) => ({ ...t, unit_cost: 1, installation_cost: 1 })) })).toEqual([]);
+    expect(fieldDomId('unit_cost:vib')).toBe('opt-field-unit_cost-vib');
+  });
+});
+
+describe('"Quanto quer gastar?"', () => {
+  const front = [sol(0, m(0.5, 40, 0.4)), sol(1, m(1, 110, 0)), sol(2, m(0.78, 70, 0.2)), sol(3, m(0.78, 70.00000000001, 0.21))];
+
+  it('degraus são os custos distintos em ordem crescente', () => {
+    expect(costSteps(front)).toEqual([40, 70, 110]);
+    expect(costSteps([])).toEqual([]);
+  });
+
+  it('mostra a melhor opção que cabe no valor escolhido', () => {
+    expect(bestWithinCost(front, 50, 0.75)?.index).toBe(0);
+    expect(bestWithinCost(front, 70, 0.75)?.index).toBe(2);
+    expect(bestWithinCost(front, 200, 0.75)?.index).toBe(2);
+    expect(bestWithinCost(front, 10, 0.75)).toBeNull();
+  });
+});
+
+describe('solutionSummary', () => {
+  const types = [{ id: 'pir', name: 'Sensor de movimento PIR' }, { id: 'vib', name: 'Sensor de vibração' }];
+
+  it('descreve sensores, custo e pontos vigiados em linguagem simples', () => {
+    const metrics: Metrics = { coverage: 0.8889, cost: 35.7, vulnerability: 0.195, sensor_count: 4, sensors_by_type: { pir: 3, vib: 1 } };
+    expect(solutionSummary(metrics, types)).toBe('3× Sensor de movimento PIR + 1× Sensor de vibração · R$ 35,70 · 89% dos pontos vigiados');
+  });
+
+  it('indica quando não há sensores', () => {
+    expect(solutionSummary(m(0, 0, 1), types)).toBe('Nenhum sensor · R$ 0,00 · 0% dos pontos vigiados');
   });
 });
 

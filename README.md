@@ -67,26 +67,33 @@ dependem da API SecureBase em execução.
 ## Laboratório de otimização
 
 A página **Otimização** reutiliza a maquete 3D (`HouseV2`, com paredes
-translúcidas) para planejar sensores com o algoritmo NSGA-II executado pela API:
+translúcidas) para planejar sensores com o algoritmo NSGA-II executado pela API.
+Ela e a página **Rede** são exclusivas do perfil `master` (ADR 0011 do backend):
+o menu as esconde para os demais perfis e a API responde `403`.
 
 1. Escolha a residência. Sem layout salvo, a API devolve o layout-base da
    maquete, com orçamento e custos vazios.
-2. Na aba **Casa**, revise ambientes, pontos críticos e pontos candidatos; na
-   aba **Sensores**, informe orçamento, custos, estoque e alcance. Salve o
-   layout (primary ou master da residência).
-3. Na cena, use **Posicionar**, **Mover** e **Remover** sobre os candidatos (◆)
-   para montar a configuração manual. As métricas são calculadas pela API.
-4. Em **Executar**, rode o NSGA-II. Em **Pareto**, compare as alternativas
-   calculadas com a configuração manual e escolha um critério para ordená-las.
-   O selo na cena indica sempre se a configuração exibida é manual ou
-   calculada.
-5. **Aplicar melhor opção** (aba **Pareto**) carrega como configuração manual a
-   primeira solução pelo critério e pelos filtros escolhidos. O critério padrão,
-   **Equilibrada**, fica com a solução de menor custo entre as que atingem o
-   limiar de cobertura do layout; se nenhuma atinge, fica com a de maior
-   cobertura. A configuração aplicada pode ser editada e só fica guardada
-   depois de salva com um nome na aba **Sensores**. Se a execução usou outra
-   versão do layout, o botão recusa e pede uma nova otimização.
+2. Em **1 · Casa**, revise ambientes, pontos a vigiar e pontos de instalação
+   (◆). Em **2 · Sensores e preços**, informe orçamento, preços, estoque e
+   confiabilidade. Os campos vazios ficam destacados e aparecem como atalhos
+   abaixo do botão principal; o sistema não supõe valores.
+3. **Calcular e posicionar sensores** faz tudo em um clique: salva o layout se
+   houver alterações, executa o NSGA-II, escolhe a opção **Equilibrada** (menor
+   custo entre as que atingem o limiar de cobertura; se nenhuma atinge, a de
+   maior cobertura) e coloca os sensores na maquete. O progresso aparece no
+   botão.
+4. Em **3 · Resultado**, o resumo diz em linguagem simples o que foi escolhido.
+   **Quanto quer gastar?** percorre as opções calculadas e mostra na maquete a
+   melhor que cabe no valor; **Usar esta opção** e **Salvar** guardam a escolha.
+5. Para ajustar à mão, use **Posicionar**, **Mover** e **Remover** sobre os
+   candidatos. Só os pontos em que a ferramenta tem efeito ficam destacados, a
+   instrução aparece na cena, `Esc` cancela e **Desfazer** (`Ctrl+Z`) volta a
+   última alteração.
+6. **Avançado** (em **3 · Resultado**) mantém os parâmetros do algoritmo, o
+   histórico de execuções, o gráfico da fronteira de Pareto, os critérios de
+   ordenação e a comparação com a sua configuração. Cada execução do histórico tem um
+   botão de lixeira que a exclui, com as opções de Pareto, após confirmação. Os termos técnicos têm
+   uma dica (ⓘ) com a explicação.
 
 O modelo matemático, os endpoints e as limitações estão em
 `secure_base_back-end/docs/optimization.md`.
@@ -106,6 +113,33 @@ casa**.
 
 Nenhum sinal ou tráfego real é gerado, e os valores são didáticos. A decisão
 está em `secure_base_back-end/docs/adr/0010-laboratorio-de-rede-na-api.md`.
+
+
+## Analisador de pacotes
+
+A página **Pacotes** (exclusiva do perfil `master`) é um laboratório de
+segurança de redes inspirado em analisadores de pacotes. Nenhum pacote real é
+capturado ou enviado: a API gera o tráfego da casa a partir de uma semente.
+
+1. **Capturar:** escolha **Surpresa** (o ataque fica escondido) ou um cenário de
+   estudo — varredura de portas, força bruta no painel, comando falso, SYN
+   flood ou ARP spoofing —, a intensidade e, se quiser, a semente.
+2. **Investigar:** filtre a lista (ex.: `tcp.flags.syn == 1 && tcp.flags.ack == 0`,
+   `http && ip.src != 192.168.0.20`, `arp`), abra os detalhes por camada e os
+   bytes, use as Estatísticas e responda qual é o ataque e o IP de origem. A
+   resposta é conferida pela API; só então os pacotes suspeitos são destacados.
+   O **Modo dica** dá pistas.
+3. **Defender:** monte regras de firewall (permitir, bloquear ou limitar taxa;
+   vale a primeira que combinar), a política padrão e o ARP estático, e clique
+   em **Aplicar e capturar de novo**. **Antes × depois** compara o ataque
+   bloqueado, os falsos positivos e se a casa continuou funcionando.
+
+No **Histórico**, cada captura tem um botão de lixeira para excluí-la, com
+confirmação; excluir a captura aberta fecha o resultado.
+
+O filtro de exibição é um parser próprio, sem `eval`, em
+`src/network/traffic.ts`; a sintaxe aceita está documentada no topo do arquivo.
+A decisão está em `secure_base_back-end/docs/adr/0012-analisador-de-pacotes.md`.
 
 ## Build e verificações
 

@@ -8,6 +8,7 @@ import { MAX_RPM } from '../sim/hardware';
 import { drawLcd } from '../sim/lcd';
 import { useSim } from '../sim/store';
 import type { ModuleId } from '../sim/types';
+import { advanceRotor, hornAngle, sashAngle } from './motion';
 import { buildRig, useRig } from './rig';
 
 export const MODEL_URL = '/models/keyestudio-smart-home-premium.glb';
@@ -31,7 +32,12 @@ export function House() {
 
   useEffect(() => {
     setRig(rig);
-    return () => setRig(null);
+    return () => {
+      setRig(null);
+      // Sair do Lab com o mouse sobre um módulo deixava o cursor "pointer" nas outras páginas.
+      document.body.style.cursor = 'default';
+      useSim.getState().setUi({ hovered: null });
+    };
   }, [rig, setRig]);
 
   useEffect(() => {
@@ -78,8 +84,7 @@ export function House() {
     const e = explode.current.v;
     for (const p of rig.parts) p.obj.position.copy(p.base).addScaledVector(p.dir, e * 0.75);
 
-    const omega = (act.fanRpm / 60) * Math.PI * 2 * 0.045;
-    fanAngle.current += omega * d;
+    fanAngle.current = advanceRotor(fanAngle.current, act.fanRpm, d, 0.045);
     rig.fan.quaternion.copy(rig.fan.userData.baseQuat).multiply(tmpQ.setFromAxisAngle(rig.fanAxis, fanAngle.current));
     const speed = Math.abs(act.fanRpm) / MAX_RPM;
     rig.bladeMat.opacity = 1 - Math.min(0.75, speed * 0.9);
@@ -89,8 +94,9 @@ export function House() {
       g.rotation[key] = THREE.MathUtils.damp(g.rotation[key], target, k, d);
     };
     damp(rig.door, 'y', -(act.doorPos / 180) * THREE.MathUtils.degToRad(105));
-    damp(rig.doorHorn, 'x', -(act.doorPos / 180) * Math.PI);
-    damp(rig.windowHorn, 'x', -(act.windowPos / 180) * Math.PI);
+    damp(rig.doorHorn, 'x', -hornAngle(act.doorPos));
+    damp(rig.windowHorn, 'x', -hornAngle(act.windowPos));
+    damp(rig.windowSash, 'y', sashAngle(act.windowPos), 8);
 
     const press = (g: THREE.Group, down: boolean) => {
       const depth = g.userData.press ?? 0;

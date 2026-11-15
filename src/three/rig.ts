@@ -22,6 +22,8 @@ export interface Rig {
   door: THREE.Group;
   doorHorn: THREE.Group;
   windowHorn: THREE.Group;
+  /** Folha da janela (vidro + montantes) presa à dobradiça; gira com `act.windowPos`. */
+  windowSash: THREE.Group;
   btnL: THREE.Group;
   btnR: THREE.Group;
   ledMat: THREE.MeshStandardMaterial;
@@ -150,6 +152,12 @@ export function buildRig(scene: THREE.Group): Rig {
   const door = pivot(['Door_Leaf', 'Door_Leaf_Edge', 'Door_Knob'], new THREE.Vector3(lb.min.x, (lb.min.y + lb.max.y) / 2, (lb.min.z + lb.max.z) / 2));
   const doorHorn = pivot(['Servo_Right_Horn'], center(byName('Servo_Right_Gear')));
   const windowHorn = pivot(['Servo_Window_Horn'], center(byName('Servo_Window_Gear')));
+  // A folha fica na parede direita (plano YZ): dobradiça vertical na borda de menor z,
+  // na face externa dos montantes. Vidro e montantes giram juntos, sem peças soltas.
+  const mullions = byName('Window_Wooden_Mullions');
+  mullions.geometry.computeBoundingBox();
+  const wb = mullions.geometry.boundingBox!;
+  const windowSash = pivot(['Window_Glass_Pane', 'Window_Wooden_Mullions'], new THREE.Vector3(wb.max.x, (wb.min.y + wb.max.y) / 2, wb.min.z));
   const btnL = pivot(['Button_Left_Yellow', 'Button_Left_YellowCap'], center(byName('Button_Left_Yellow')));
   const btnR = pivot(['Button_Right_Yellow', 'Button_Right_YellowCap'], center(byName('Button_Right_Yellow')));
 
@@ -191,5 +199,5 @@ export function buildRig(scene: THREE.Group): Rig {
     return { obj, base: obj.position.clone(), dir };
   });
 
-  return { root: clone, parts, fan, fanAxis, fanBlur, bladeMat, door, doorHorn, windowHorn, btnL, btnR, ledMat, rgbMats, lcdCanvas, lcdTex, wallMats, wallMeshes, modules };
+  return { root: clone, parts, fan, fanAxis, fanBlur, bladeMat, door, doorHorn, windowHorn, windowSash, btnL, btnR, ledMat, rgbMats, lcdCanvas, lcdTex, wallMats, wallMeshes, modules };
 }

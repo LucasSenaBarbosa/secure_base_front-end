@@ -1,7 +1,8 @@
 import { CameraControls, Environment, Html } from '@react-three/drei';
 import { Canvas, type ThreeEvent } from '@react-three/fiber';
-import { Suspense, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import * as THREE from 'three';
+import { isCandidateActionable, type EditTool } from '../optimization/pareto';
 import type { CandidatePoint, HomeLayout, PointCoverage, Room, SensorPlacement } from '../optimization/types';
 import { HouseV2 } from './HouseV2';
 import { Lights } from './Scene';
@@ -78,10 +79,15 @@ interface SceneProps {
   moving: string | null;
   selectedRoom: string | null;
   onCandidate: (id: string) => void;
+  /** Ferramenta de edição ativa e tipo escolhido: candidatos sem ação ficam esmaecidos. */
+  tool?: EditTool;
+  activeType?: string | null;
 }
 
-function Overlay({ layout, sensors, coverage, interactive, moving, selectedRoom, onCandidate }: SceneProps) {
+function Overlay({ layout, sensors, coverage, interactive, moving, selectedRoom, onCandidate, tool = 'place', activeType = null }: SceneProps) {
   const [hover, setHover] = useState<string | null>(null);
+  useEffect(() => () => { document.body.style.cursor = 'default'; }, []);
+  const typeName = (id: string) => layout.sensor_types.find((t) => t.id === id)?.name ?? id;
   const placed = new Map(sensors.map((s) => [s.candidate_id, s.sensor_type_id]));
   const covered = new Map(coverage?.map((p) => [p.critical_point_id, p]) ?? []);
 
@@ -109,18 +115,20 @@ function Overlay({ layout, sensors, coverage, interactive, moving, selectedRoom,
         const typeId = placed.get(candidate.id);
         const isHover = hover === candidate.id;
         const isMoving = moving === candidate.id;
+        const actionable = !interactive || isCandidateActionable(layout, sensors, candidate.id, tool, activeType, moving);
+        const dim = interactive && !actionable && !isMoving;
         return (
           <group key={candidate.id} position={candidate.position}>
             <mesh
               onClick={pick(candidate.id)}
-              onPointerOver={(e) => { e.stopPropagation(); setHover(candidate.id); if (interactive) document.body.style.cursor = 'pointer'; }}
+              onPointerOver={(e) => { e.stopPropagation(); setHover(candidate.id); if (interactive) document.body.style.cursor = actionable ? 'pointer' : 'not-allowed'; }}
               onPointerOut={() => { setHover(null); document.body.style.cursor = 'default'; }}
             >
               {typeId ? <boxGeometry args={[0.07, 0.07, 0.07]} /> : <octahedronGeometry args={[0.035]} />}
               <meshBasicMaterial
-                color={typeId ? typeColor(layout, typeId) : isHover ? '#ffffff' : '#c7d2e6'}
+                color={isMoving ? '#ffd36b' : typeId ? typeColor(layout, typeId) : isHover && !dim ? '#ffffff' : '#c7d2e6'}
                 transparent
-                opacity={typeId ? 1 : isHover ? 0.95 : 0.55}
+                opacity={dim ? (typeId ? 0.35 : 0.15) : typeId ? 1 : isHover ? 0.95 : 0.6}
                 toneMapped={false}
               />
             </mesh>
@@ -128,8 +136,9 @@ function Overlay({ layout, sensors, coverage, interactive, moving, selectedRoom,
               <Html center position={[0, 0.09, 0]} style={{ pointerEvents: 'none' }}>
                 <span className="opt-cand-tag">
                   {candidate.name}
-                  {typeId ? ` · ${layout.sensor_types.find((t) => t.id === typeId)?.name ?? typeId}` : ''}
-                  {isMoving ? ' · movendo' : ''}
+                  {typeId ? ` · ${typeName(typeId)}` : ''}
+                  {isMoving ? ' · selecionado: clique no destino' : ''}
+                  {isHover && !typeId ? ` · aceita: ${candidate.allowed_sensor_type_ids.map(typeName).join(', ')}` : ''}
                 </span>
               </Html>
             )}

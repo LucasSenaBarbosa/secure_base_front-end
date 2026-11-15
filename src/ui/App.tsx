@@ -1,4 +1,4 @@
-import { Activity, Box, CircuitBoard, CloudRain, Cpu, House, Layers, LogOut, Network, Radar, RotateCcw, Users, X } from 'lucide-react';
+import { Activity, Box, CircuitBoard, CloudRain, Cpu, House, Layers, LogOut, Network, Radar, RotateCcw, ScanSearch, Users, X } from 'lucide-react';
 import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
 import { firmwareById } from '../sim/firmware';
 import { onRainEvent, type RainEvent } from '../sim/notifications';
@@ -16,6 +16,7 @@ const Landing = page(() => import('./Landing'), (m) => m.Landing);
 const Lab = page(() => import('./Lab'), (m) => m.Lab);
 const OptimizationPage = page(() => import('./Optimization'), (m) => m.OptimizationPage);
 const NetworkPage = page(() => import('./Network'), (m) => m.NetworkPage);
+const TrafficPage = page(() => import('./Traffic'), (m) => m.TrafficPage);
 const ProtoboardPage = page(() => import('./Protoboard'), (m) => m.ProtoboardPage);
 const FirmwarePage = page(() => import('./pages'), (m) => m.FirmwarePage);
 const InventoryPage = page(() => import('./pages'), (m) => m.InventoryPage);
@@ -28,12 +29,16 @@ const NAV: { id: Page; label: string; icon: typeof House }[] = [
   { id: 'lab', label: 'Laboratório', icon: Box },
   { id: 'optimization', label: 'Otimização', icon: Radar },
   { id: 'network', label: 'Rede', icon: Network },
+  { id: 'traffic', label: 'Pacotes', icon: ScanSearch },
   { id: 'protoboard', label: 'Protoboard', icon: CircuitBoard },
   { id: 'firmware', label: 'Firmware', icon: Cpu },
   { id: 'inventory', label: 'Inventário', icon: Layers },
   { id: 'telemetry', label: 'Telemetria', icon: Activity },
   { id: 'users', label: 'Usuários', icon: Users },
 ];
+
+/** Páginas exclusivas do perfil master; nos laboratórios a API também exige master (ADR 0011). */
+const MASTER_PAGES: ReadonlySet<Page> = new Set<Page>(['optimization', 'network', 'traffic', 'protoboard', 'firmware']);
 
 function RainBanner() {
   const [evt, setEvt] = useState<RainEvent | null>(null);
@@ -67,10 +72,8 @@ export function App() {
   const page = useSim((s) => s.ui.page);
   const setUi = useSim((s) => s.setUi);
   const canAccessMasterPages = user?.role === 'master';
-  const visibleNav = NAV.filter(
-    (item) => !['firmware', 'protoboard'].includes(item.id) || canAccessMasterPages,
-  );
-  const isRestrictedPage = page === 'firmware' || page === 'protoboard';
+  const visibleNav = NAV.filter((item) => !MASTER_PAGES.has(item.id) || canAccessMasterPages);
+  const isRestrictedPage = MASTER_PAGES.has(page);
   const activePage = isRestrictedPage && !canAccessMasterPages ? 'lab' : page;
   const board = useSim((s) => s.board);
   const firmwareId = useSim((s) => s.firmwareId);
@@ -132,7 +135,7 @@ export function App() {
           </div>
         </header>
         <Suspense fallback={<PageLoading />}>
-          {activePage === 'lab' ? <Lab /> : activePage === 'optimization' ? <OptimizationPage /> : activePage === 'network' ? <NetworkPage /> : activePage === 'protoboard' ? <ProtoboardPage /> : activePage === 'firmware' ? <FirmwarePage /> : activePage === 'inventory' ? <InventoryPage /> : activePage === 'users' ? <UsersPage /> : <TelemetryPage />}
+          {activePage === 'lab' ? <Lab /> : activePage === 'optimization' ? <OptimizationPage /> : activePage === 'network' ? <NetworkPage /> : activePage === 'traffic' ? <TrafficPage /> : activePage === 'protoboard' ? <ProtoboardPage /> : activePage === 'firmware' ? <FirmwarePage /> : activePage === 'inventory' ? <InventoryPage /> : activePage === 'users' ? <UsersPage /> : <TelemetryPage />}
         </Suspense>
       </div>
       <nav className="mobile-tabs">

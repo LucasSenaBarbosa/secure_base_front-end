@@ -16,6 +16,14 @@ import type {
   LinkSimulationRequest,
   LinkSimulationSummary,
 } from '../network/types';
+import type {
+  TrafficAnswer,
+  TrafficCatalog,
+  TrafficScenario,
+  TrafficSimulationDetail,
+  TrafficSimulationRequest,
+  TrafficSimulationSummary,
+} from '../network/trafficTypes';
 
 export type UserRole = 'master' | 'primary' | 'member';
 
@@ -276,6 +284,10 @@ export const secureBaseApi = {
   getOptimizationRun: (homeId: string, runId: string) => request<RunDetail>(
     homePath(homeId, `/optimization-runs/${encodeURIComponent(runId)}`),
   ),
+  deleteOptimizationRun: (homeId: string, runId: string) => request<void>(
+    homePath(homeId, `/optimization-runs/${encodeURIComponent(runId)}`),
+    { method: 'DELETE' },
+  ),
   getSolution: (homeId: string, runId: string, solutionId: string) => request<SolutionDetail>(
     homePath(
       homeId,
@@ -314,6 +326,29 @@ export const secureBaseApi = {
   ),
   getLinkSimulation: (homeId: string, simulationId: string) => request<LinkSimulationDetail>(
     homePath(homeId, `/link-simulations/${encodeURIComponent(simulationId)}`),
+  ),
+  getTrafficCatalog: (homeId: string) => request<TrafficCatalog>(homePath(homeId, '/traffic-simulations/catalog')),
+  runTrafficSimulation: (homeId: string, params: TrafficSimulationRequest) => request<TrafficSimulationDetail>(
+    homePath(homeId, '/traffic-simulations'),
+    {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey() },
+      body: JSON.stringify(params),
+    },
+  ),
+  listTrafficSimulations: (homeId: string) => request<TrafficSimulationSummary[]>(
+    homePath(homeId, '/traffic-simulations?limit=20'),
+  ),
+  getTrafficSimulation: (homeId: string, simulationId: string) => request<TrafficSimulationDetail>(
+    homePath(homeId, `/traffic-simulations/${encodeURIComponent(simulationId)}`),
+  ),
+  deleteTrafficSimulation: (homeId: string, simulationId: string) => request<void>(
+    homePath(homeId, `/traffic-simulations/${encodeURIComponent(simulationId)}`),
+    { method: 'DELETE' },
+  ),
+  checkTrafficAnswer: (homeId: string, simulationId: string, attack: TrafficScenario, attackerIp: string) => request<TrafficAnswer>(
+    homePath(homeId, `/traffic-simulations/${encodeURIComponent(simulationId)}/answer`),
+    { method: 'POST', body: JSON.stringify({ attack, attacker_ip: attackerIp }) },
   ),
   listUsers: () => request<UserProfile[]>('/api/v1/users'),
   deleteUser: (id: string) => request<void>(`/api/v1/users/${encodeURIComponent(id)}`, {

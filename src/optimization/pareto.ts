@@ -72,6 +72,34 @@ export function placementError(layout: HomeLayout, sensors: SensorPlacement[], n
   return null;
 }
 
+export type EditTool = 'place' | 'move' | 'remove';
+
+/**
+ * Se um clique no candidato faz algo com a ferramenta atual — a cena esmaece os demais.
+ * Posicionar: o tipo escolhido é permitido ali. Remover: há sensor. Mover: primeiro um
+ * ponto com sensor; depois, um destino livre que aceite o tipo do sensor em movimento.
+ */
+export function isCandidateActionable(
+  layout: HomeLayout,
+  sensors: SensorPlacement[],
+  candidateId: string,
+  tool: EditTool,
+  activeType: string | null,
+  moving: string | null,
+): boolean {
+  const candidate = layout.candidate_points.find((c) => c.id === candidateId);
+  if (!candidate) return false;
+  const occupied = sensors.some((s) => s.candidate_id === candidateId);
+  if (tool === 'remove') return occupied;
+  if (tool === 'move') {
+    if (!moving) return occupied;
+    if (candidateId === moving) return true;
+    const source = sensors.find((s) => s.candidate_id === moving);
+    return !occupied && !!source && candidate.allowed_sensor_type_ids.includes(source.sensor_type_id);
+  }
+  return !!activeType && candidate.allowed_sensor_type_ids.includes(activeType);
+}
+
 export function placeSensor(sensors: SensorPlacement[], next: SensorPlacement): SensorPlacement[] {
   return [...sensors.filter((s) => s.candidate_id !== next.candidate_id), next];
 }
@@ -84,19 +112,59 @@ export function removeSensor(sensors: SensorPlacement[], candidateId: string): S
   return sensors.filter((s) => s.candidate_id !== candidateId);
 }
 
+/** Campo vazio que a API exige; `key` identifica o campo na tela para o atalho "ir até ele". */
+export interface MissingField {
+  key: string;
+  label: string;
+}
+
 /** Campos que a API exige antes de avaliar ou otimizar (espelha `missing_inputs`). */
-export function missingInputs(layout: HomeLayout): string[] {
-  const missing: string[] = [];
-  if (layout.budget === null) missing.push('Orçamento');
+export function missingFields(layout: HomeLayout): MissingField[] {
+  const missing: MissingField[] = [];
+  if (layout.budget === null) missing.push({ key: 'budget', label: 'Orçamento' });
   const used = new Set(layout.candidate_points.flatMap((c) => c.allowed_sensor_type_ids));
   for (const type of layout.sensor_types) {
     if (!used.has(type.id)) continue;
-    if (type.unit_cost === null) missing.push(`Custo unitário — ${type.name}`);
-    if (type.installation_cost === null) missing.push(`Custo de instalação — ${type.name}`);
+    if (type.unit_cost === null) missing.push({ key: `unit_cost:${type.id}`, label: `Custo unitário — ${type.name}` });
+    if (type.installation_cost === null) missing.push({ key: `installation_cost:${type.id}`, label: `Custo de instalação — ${type.name}` });
   }
   return missing;
 }
 
+export function missingInputs(layout: HomeLayout): string[] {
+  return missingFields(layout).map((field) => field.label);
+}
+
+/** `id` do elemento de um campo do formulário, a partir da chave de `missingFields`. */
+export const fieldDomId = (key: string) => `opt-field-${key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+
+/** Custos distintos da fronteira, em ordem crescente: os degraus do controle "Quanto quer gastar?". */
+export function costSteps(solutions: Solution[]): number[] {
+  const steps: number[] = [];
+  for (const cost of solutions.map((s) => s.metrics.cost).sort((a, b) => a - b)) {
+    if (!steps.length || cost - steps[steps.length - 1] > EPS) steps.push(cost);
+  }
+  return steps;
+}
+
+/** Melhor opção que cabe no valor informado, pelo critério "Equilibrada"; `null` se nenhuma cabe. */
+export function bestWithinCost(solutions: Solution[], maxCost: number | null, coverageThreshold: number): Solution | null {
+  return bestSolution(solutions, 'balanced', { minCoverage: 0, maxCost }, coverageThreshold);
+}
+
 export const pct = (v: number) => `${(v * 100).toFixed(1).replace('.', ',')}%`;
 export const money = (v: number) => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const brl = (v: number) => `R$ ${money(v)}`;
+
+/** Resumo em linguagem simples, ex.: "3× Sensor de movimento PIR · R$ 35,70 · 89% dos pontos vigiados". */
+export function solutionSummary(metrics: Metrics, sensorTypes: { id: string; name: string }[]): string {
+  const parts = sensorTypes
+    .filter((type) => (metrics.sensors_by_type[type.id] ?? 0) > 0)
+    .map((type) => `${metrics.sensors_by_type[type.id]}× ${type.name}`);
+  const unknown = Object.entries(metrics.sensors_by_type)
+    .filter(([id, n]) => n > 0 && !sensorTypes.some((type) => type.id === id))
+    .map(([id, n]) => `${n}× ${id}`);
+  const sensors = [...parts, ...unknown].join(' + ') || 'Nenhum sensor';
+  return `${sensors} · ${brl(metrics.cost)} · ${Math.round(metrics.coverage * 100)}% dos pontos vigiados`;
+}
 export const signed = (v: number, fmt: (n: number) => string) => (Math.abs(v) < EPS ? '=' : `${v > 0 ? '+' : '−'}${fmt(Math.abs(v))}`);

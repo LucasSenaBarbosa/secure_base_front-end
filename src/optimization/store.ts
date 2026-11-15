@@ -1,6 +1,6 @@
 import { create } from 'zustand';
-import { secureBaseApi, type HomeProfile } from '../auth/api';
-import { moveSensor, placementError, placeSensor, removeSensor } from './pareto';
+import { ApiError, secureBaseApi, type HomeProfile } from '../auth/api';
+import { bestSolution, missingInputs, moveSensor, placementError, placeSensor, removeSensor, type EditTool } from './pareto';
 import type {
   Comparison,
   Evaluation,
@@ -14,7 +14,13 @@ import type {
   SolutionDetail,
 } from './types';
 
-export type Tool = 'place' | 'move' | 'remove';
+export type Tool = EditTool;
+
+/** Etapa do botão "Calcular e posicionar sensores". */
+export type AutoStep = 'saving' | 'running' | 'placing';
+
+const UNDO_LIMIT = 30;
+const CONFLICT_MESSAGE = 'O layout foi alterado em outra sessão (versão diferente). Clique em "Descartar" para carregar a versão atual e refaça suas alterações.';
 
 interface OptimizationState {
   homes: HomeProfile[];
@@ -39,20 +45,36 @@ interface OptimizationState {
   busy: string | null;
   error: string | null;
   notice: string | null;
+  /** Etapa em andamento do cálculo automático; `null` quando parado. */
+  autoStep: AutoStep | null;
+  /** Solução aplicada pelo cálculo automático (para o resumo em linguagem simples). */
+  autoSolutionId: string | null;
+  /** Configurações manuais anteriores, para "Desfazer". */
+  undoStack: SensorPlacement[][];
 
   loadHomes: () => Promise<void>;
   selectHome: (homeId: string) => Promise<void>;
   editDraft: (change: (layout: HomeLayout) => HomeLayout) => void;
   discardDraft: () => void;
-  saveLayout: () => Promise<void>;
+  /** Devolve `true` quando o layout foi salvo. */
+  saveLayout: () => Promise<boolean>;
   setTool: (tool: Tool) => void;
   setSensorType: (id: string) => void;
   clickCandidate: (candidateId: string) => void;
   clearManual: () => void;
+  /** Volta a configuração manual ao estado anterior à última edição. */
+  undoManual: () => void;
+  /** Cancela a seleção em andamento (ex.: sensor escolhido para mover). */
+  cancelAction: () => void;
   evaluateManual: () => Promise<void>;
   setParams: (params: Partial<OptimizationRunRequest>) => void;
-  runOptimization: () => Promise<void>;
+  /** Devolve `true` quando a execução terminou e está aberta em `run`. */
+  runOptimization: () => Promise<boolean>;
+  /** Um clique: valida, salva se preciso, executa o NSGA-II e aplica a opção "Equilibrada". */
+  autoPlace: () => Promise<boolean>;
   openRun: (runId: string) => Promise<void>;
+  /** Exclui a execução e suas soluções; se for a aberta, fecha o resultado e a fronteira. */
+  deleteRun: (runId: string) => Promise<void>;
   showSolution: (solutionId: string) => Promise<void>;
   showManual: () => void;
   compare: () => Promise<void>;
@@ -68,20 +90,22 @@ interface OptimizationState {
 const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 export const useOptimization = create<OptimizationState>((set, get) => {
-  async function task<T>(label: string, fallback: string, fn: () => Promise<T>): Promise<T | undefined> {
+  async function task<T>(label: string, fallback: string, fn: () => Promise<T>, onConflict?: string): Promise<T | undefined> {
     set({ busy: label, error: null, notice: null });
     try {
       return await fn();
     } catch (error) {
-      set({ error: message(error, fallback) });
+      const conflict = onConflict && error instanceof ApiError && error.status === 409;
+      set({ error: conflict ? onConflict : message(error, fallback) });
       return undefined;
     } finally {
       set({ busy: null });
     }
   }
 
-  const changeManual = (manual: SensorPlacement[]) => {
-    set({ manual, manualEval: null, comparison: null, solutionId: null, solution: null });
+  const changeManual = (manual: SensorPlacement[], undoable = false) => {
+    const undoStack = undoable ? [...get().undoStack, get().manual].slice(-UNDO_LIMIT) : get().undoStack;
+    set({ manual, manualEval: null, comparison: null, solutionId: null, solution: null, undoStack });
     void get().evaluateManual();
     void get().compare();
   };
@@ -108,6 +132,9 @@ export const useOptimization = create<OptimizationState>((set, get) => {
     busy: null,
     error: null,
     notice: null,
+    autoStep: null,
+    autoSolutionId: null,
+    undoStack: [],
 
     loadHomes: async () => {
       const homes = await task('homes', 'Não foi possível carregar as residências.', () => secureBaseApi.listHomes());
@@ -122,6 +149,7 @@ export const useOptimization = create<OptimizationState>((set, get) => {
       set({
         homeId, doc: null, draft: null, dirty: false, manual: [], manualEval: null, manualEvalError: null,
         runs: [], run: null, solutionId: null, solution: null, comparison: null, configs: [], moving: null,
+        autoSolutionId: null, undoStack: [],
       });
       await task('load', 'Não foi possível carregar o laboratório.', async () => {
         const [doc, runs, configs] = await Promise.all([
@@ -147,9 +175,9 @@ export const useOptimization = create<OptimizationState>((set, get) => {
 
     saveLayout: async () => {
       const { homeId, doc, draft } = get();
-      if (!doc || !draft) return;
-      const saved = await task('save', 'Não foi possível salvar o layout.', () => secureBaseApi.saveLayout(homeId, doc.version, draft));
-      if (!saved) return;
+      if (!doc || !draft) return false;
+      const saved = await task('save', 'Não foi possível salvar o layout.', () => secureBaseApi.saveLayout(homeId, doc.version, draft), CONFLICT_MESSAGE);
+      if (!saved) return false;
       const valid = new Set(saved.layout.candidate_points.map((c) => c.id));
       set({
         doc: saved,
@@ -159,6 +187,7 @@ export const useOptimization = create<OptimizationState>((set, get) => {
         notice: `Layout salvo (versão ${saved.version}).`,
       });
       void get().evaluateManual();
+      return true;
     },
 
     setTool: (tool) => set({ tool, moving: null }),
@@ -173,7 +202,7 @@ export const useOptimization = create<OptimizationState>((set, get) => {
       }
       const occupied = manual.find((s) => s.candidate_id === candidateId);
       if (tool === 'remove') {
-        if (occupied) changeManual(removeSensor(manual, candidateId));
+        if (occupied) changeManual(removeSensor(manual, candidateId), true);
         return;
       }
       if (tool === 'move') {
@@ -186,17 +215,26 @@ export const useOptimization = create<OptimizationState>((set, get) => {
         if (!source || candidateId === moving) return;
         const error = placementError(draft, removeSensor(manual, moving), { ...source, candidate_id: candidateId });
         if (error) set({ error });
-        else changeManual(moveSensor(manual, moving, candidateId));
+        else changeManual(moveSensor(manual, moving, candidateId), true);
         return;
       }
       if (!sensorType) return;
       const next = { candidate_id: candidateId, sensor_type_id: sensorType };
       const error = placementError(draft, removeSensor(manual, candidateId), next);
       if (error) set({ error });
-      else changeManual(placeSensor(manual, next));
+      else changeManual(placeSensor(manual, next), true);
     },
 
-    clearManual: () => changeManual([]),
+    clearManual: () => changeManual([], true),
+
+    undoManual: () => {
+      const stack = get().undoStack;
+      if (!stack.length) return;
+      set({ undoStack: stack.slice(0, -1), moving: null });
+      changeManual(stack[stack.length - 1]);
+    },
+
+    cancelAction: () => set({ moving: null }),
 
     evaluateManual: async () => {
       const { homeId, doc, dirty, manual } = get();
@@ -217,7 +255,7 @@ export const useOptimization = create<OptimizationState>((set, get) => {
     runOptimization: async () => {
       const { homeId, params } = get();
       const run = await task('run', 'Não foi possível executar a otimização.', () => secureBaseApi.runOptimization(homeId, params));
-      if (!run) return;
+      if (!run) return false;
       const { id, home_id, created_at, created_by, layout_version, algorithm, library, population_size,
         generations, seed, evaluations, duration_ms, status, solution_count } = run;
       set({
@@ -230,6 +268,37 @@ export const useOptimization = create<OptimizationState>((set, get) => {
         notice: `${solution_count} alternativa(s) não dominada(s) em ${(duration_ms / 1000).toFixed(1)} s.`,
       });
       void get().compare();
+      return true;
+    },
+
+    autoPlace: async () => {
+      const { draft, doc, autoStep } = get();
+      if (!draft || !doc || autoStep) return false;
+      const missing = missingInputs(draft);
+      if (missing.length) {
+        set({ error: `Preencha antes de calcular: ${missing.join(', ')}.` });
+        return false;
+      }
+      try {
+        if (get().dirty || doc.source !== 'saved') {
+          set({ autoStep: 'saving' });
+          if (!(await get().saveLayout())) return false;
+        }
+        set({ autoStep: 'running' });
+        if (!(await get().runOptimization())) return false;
+        set({ autoStep: 'placing' });
+        const run = get().run;
+        const best = run ? bestSolution(run.solutions, 'balanced', { minCoverage: 0, maxCost: null }, run.layout.coverage_threshold) : null;
+        if (!run || !best) {
+          set({ error: 'Nenhuma combinação cabe no orçamento e no estoque. Aumente o orçamento ou o estoque e tente de novo.' });
+          return false;
+        }
+        get().applySolution(best.id, 'equilibrada');
+        set({ autoSolutionId: best.id });
+        return true;
+      } finally {
+        set({ autoStep: null });
+      }
     },
 
     openRun: async (runId) => {
@@ -237,6 +306,21 @@ export const useOptimization = create<OptimizationState>((set, get) => {
       if (!run) return;
       set({ run, solutionId: null, solution: null, comparison: null });
       void get().compare();
+    },
+
+    deleteRun: async (runId) => {
+      const { homeId } = get();
+      const ok = await task('delete-run', 'Não foi possível excluir a otimização.', async () => {
+        await secureBaseApi.deleteOptimizationRun(homeId, runId);
+        return true;
+      });
+      if (!ok || get().homeId !== homeId) return;
+      const closing = get().run?.id === runId;
+      set({
+        runs: get().runs.filter((r) => r.id !== runId),
+        notice: 'Otimização excluída do histórico.',
+        ...(closing ? { run: null, solutionId: null, solution: null, comparison: null, autoSolutionId: null } : {}),
+      });
     },
 
     showSolution: async (solutionId) => {
@@ -268,7 +352,7 @@ export const useOptimization = create<OptimizationState>((set, get) => {
         return;
       }
       set({ notice: `Solução #${solution.index + 1} copiada como configuração manual editável.` });
-      changeManual(solution.sensors.map((s) => ({ ...s })));
+      changeManual(solution.sensors.map((s) => ({ ...s })), true);
     },
 
     applySolution: (solutionId, reason) => {
@@ -279,8 +363,8 @@ export const useOptimization = create<OptimizationState>((set, get) => {
         set({ error: 'Esta execução usou outra versão do layout; execute a otimização de novo antes de aplicar.' });
         return;
       }
-      set({ notice: `Solução #${chosen.index + 1} aplicada · critério ${reason}. Salve-a em Sensores para guardar.` });
-      changeManual(chosen.sensors.map((s) => ({ ...s })));
+      set({ notice: `Solução #${chosen.index + 1} aplicada · critério ${reason}. Salve-a em Resultado para guardar.`, autoSolutionId: null });
+      changeManual(chosen.sensors.map((s) => ({ ...s })), true);
     },
 
     saveConfig: async (name) => {
@@ -291,7 +375,7 @@ export const useOptimization = create<OptimizationState>((set, get) => {
 
     loadConfig: (config) => {
       set({ notice: `Configuração “${config.name}” carregada.` });
-      changeManual(config.sensors.map((s) => ({ ...s })));
+      changeManual(config.sensors.map((s) => ({ ...s })), true);
     },
 
     deleteConfig: async (id) => {

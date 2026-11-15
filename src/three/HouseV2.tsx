@@ -8,6 +8,7 @@ import { MAX_RPM } from '../sim/hardware';
 import { LCD_H, LCD_W, drawLcd } from '../sim/lcd';
 import { useSim } from '../sim/store';
 import type { ModuleId } from '../sim/types';
+import { advanceRotor, hornAngle, tiltAngle } from './motion';
 import type { Rig } from './rig';
 import { useRig } from './rig';
 import { HOUSE_V2_URL, buildHouseV2, disposeMaterials, type V2House } from './v2model';
@@ -30,8 +31,9 @@ function publishRig(model: V2House, setRig: (rig: Rig | null) => void) {
     fanBlur: new THREE.Mesh(),
     bladeMat: model.blade ?? mat,
     door: (model.door as THREE.Group) ?? dummy,
-    doorHorn: dummy,
+    doorHorn: (model.doorHorn as THREE.Group) ?? dummy,
     windowHorn: (model.windowHorn as THREE.Group) ?? dummy,
+    windowSash: (model.tiltWindow as THREE.Group) ?? dummy,
     btnL: dummy,
     btnR: dummy,
     ledMat: mat,
@@ -70,7 +72,12 @@ export function HouseV2({ mode, xray: forcedXray }: { mode: 'lab' | 'show'; xray
   useEffect(() => {
     if (mode !== 'lab') return;
     publishRig(model, setRig);
-    return () => setRig(null);
+    return () => {
+      setRig(null);
+      // Sair do Lab com o mouse sobre um módulo deixava o cursor "pointer" nas outras páginas.
+      document.body.style.cursor = 'default';
+      useSim.getState().setUi({ hovered: null });
+    };
   }, [mode, model, setRig]);
 
   useEffect(() => {
@@ -184,6 +191,7 @@ export function HouseV2({ mode, xray: forcedXray }: { mode: 'lab' | 'show'; xray
     }
 
     let doorOpen = 0.42;
+    let windowPos = 0;
     let fanRpm = 0;
     let ledLevel = 0.72;
     let night = true;
@@ -211,19 +219,24 @@ export function HouseV2({ mode, xray: forcedXray }: { mode: 'lab' | 'show'; xray
         model.rgb.emissive.copy(sum).multiplyScalar(1 / peak);
         model.rgb.emissiveIntensity = THREE.MathUtils.damp(model.rgb.emissiveIntensity, (sum.r + sum.g + sum.b) * 1.6, 10, d);
       }
-      if (model.windowHorn) {
-        const base = (model.windowHorn.userData.baseRot as number) ?? 0;
-        model.windowHorn.rotation.z = THREE.MathUtils.damp(model.windowHorn.rotation.z, base - (act.windowPos / 180) * 1.4, 8, d);
-      }
+      windowPos = act.windowPos;
     }
 
     if (model.door) {
       const target = -doorOpen * THREE.MathUtils.degToRad(78);
       model.door.rotation.y = THREE.MathUtils.damp(model.door.rotation.y, target, 6, d);
     }
+    if (model.doorHorn) {
+      model.doorHorn.rotation.z = THREE.MathUtils.damp(model.doorHorn.rotation.z, -hornAngle(doorOpen * 180), 8, d);
+    }
+    if (model.windowHorn) {
+      model.windowHorn.rotation.z = THREE.MathUtils.damp(model.windowHorn.rotation.z, -hornAngle(windowPos), 8, d);
+    }
+    if (model.tiltWindow) {
+      model.tiltWindow.rotation.x = THREE.MathUtils.damp(model.tiltWindow.rotation.x, tiltAngle(windowPos), 6, d);
+    }
     if (model.fan) {
-      const omega = (fanRpm / 60) * Math.PI * 2 * (mode === 'show' ? 0.12 : 0.05);
-      fanAngle.current += omega * d;
+      fanAngle.current = advanceRotor(fanAngle.current, fanRpm, d, mode === 'show' ? 0.12 : 0.05);
       const base = model.fan.userData.baseQuat as THREE.Quaternion;
       model.fan.quaternion.copy(base).multiply(spin.setFromAxisAngle(axis, fanAngle.current));
       const speed = fanRpm / MAX_RPM;

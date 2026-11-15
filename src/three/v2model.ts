@@ -40,7 +40,11 @@ export interface V2House {
   root: THREE.Group;
   door: THREE.Object3D | null;
   fan: THREE.Object3D | null;
+  /** Braços dos servos, com pivô no centro da engrenagem (giram em Z). */
   windowHorn: THREE.Object3D | null;
+  doorHorn: THREE.Object3D | null;
+  /** Janela basculante da suíte (`PIVO_JANELA_SUITE`), dobradiça no topo (gira em X). */
+  tiltWindow: THREE.Object3D | null;
   modules: Map<ModuleId, THREE.Mesh[]>;
   wallMats: THREE.MeshStandardMaterial[];
   wallMeshes: THREE.Mesh[];
@@ -126,6 +130,26 @@ function prepareSurface(mesh: THREE.Mesh) {
   } else if ('envMapIntensity' in mat) {
     mat.envMapIntensity = 0.9;
   }
+}
+
+/**
+ * Coloca o braço do servo num pivô no centro da engrenagem. No GLB o braço tem a
+ * origem no centro do corpo do servo, a 6 mm da engrenagem; girar em torno dela
+ * fazia o braço orbitar solto.
+ */
+function hornPivot(hornName: string, gearName: string, root: THREE.Object3D): THREE.Group | null {
+  const horn = root.getObjectByName(hornName) as THREE.Mesh | undefined;
+  const gear = root.getObjectByName(gearName) as THREE.Mesh | undefined;
+  const parent = horn?.parent;
+  if (!horn?.isMesh || !gear?.isMesh || !parent || gear.parent !== parent) return null;
+  gear.geometry.computeBoundingBox();
+  const pivot = new THREE.Group();
+  pivot.name = `${hornName}__pivot`;
+  pivot.position.copy(gear.geometry.boundingBox!.getCenter(new THREE.Vector3()).applyMatrix4(gear.matrix));
+  parent.add(pivot);
+  parent.updateMatrixWorld(true);
+  pivot.attach(horn);
+  return pivot;
 }
 
 export function buildHouseV2(scene: THREE.Group): V2House {
@@ -221,8 +245,9 @@ export function buildHouseV2(scene: THREE.Group): V2House {
   const door = clone.getObjectByName('PIVO_PORTA_ENTRADA');
   const fan = clone.getObjectByName('PIVO_ROTOR');
   if (fan) fan.userData.baseQuat = fan.quaternion.clone();
-  const windowHorn = clone.getObjectByName('SERVO_JANELA__Servo_Window_Horn');
-  if (windowHorn) windowHorn.userData.baseRot = windowHorn.rotation.z;
+  const windowHorn = hornPivot('SERVO_JANELA__Servo_Window_Horn', 'SERVO_JANELA__Servo_Window_Gear', clone);
+  const doorHorn = hornPivot('SERVO_PORTA__Servo_Right_Horn', 'SERVO_PORTA__Servo_Right_Gear', clone);
+  const tiltWindow = clone.getObjectByName('PIVO_JANELA_SUITE') ?? null;
 
   const esp = replaceEsp32(clone);
   esp?.traverse((o) => {
@@ -264,7 +289,9 @@ export function buildHouseV2(scene: THREE.Group): V2House {
     root,
     door: door ?? null,
     fan: fan ?? null,
-    windowHorn: windowHorn ?? null,
+    windowHorn,
+    doorHorn,
+    tiltWindow,
     modules,
     wallMats,
     wallMeshes,

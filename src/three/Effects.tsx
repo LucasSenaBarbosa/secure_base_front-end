@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { CARDS } from '../sim/hardware';
 import { useSim } from '../sim/store';
 import { PIR_POS, PIR_RANGE, personPos } from '../sim/world';
+import { dampAngle } from './motion';
 
 const spriteTexture = (() => {
   let tex: THREE.CanvasTexture | null = null;
@@ -230,7 +231,7 @@ function Visitor() {
     ref.current.position.x = THREE.MathUtils.damp(ref.current.position.x, p.x, 8, dt);
     ref.current.position.z = THREE.MathUtils.damp(ref.current.position.z, p.z, 8, dt);
     const heading = moving ? p.heading : Math.PI;
-    ref.current.rotation.y = THREE.MathUtils.damp(ref.current.rotation.y, heading, 6, dt);
+    ref.current.rotation.y = dampAngle(ref.current.rotation.y, heading, 6, dt);
     ref.current.scale.setScalar(fade.current);
     walk.current += dt * (moving ? 9 : 0);
     const s = moving ? Math.sin(walk.current) * 0.55 : 0;
@@ -380,23 +381,6 @@ export function Effects() {
       <Visitor />
       <RfidCard />
       <ReaderPulse />
-      <WindowShutter />
     </>
-  );
-}
-
-function WindowShutter() {
-  const ref = useRef<THREE.Group>(null!);
-  useFrame((_, dt) => {
-    const open = useSim.getState().act.windowPos / 180;
-    ref.current.rotation.y = THREE.MathUtils.damp(ref.current.rotation.y, -open * 1.15, 8, dt);
-  });
-  return (
-    <group ref={ref} position={[0.82, 1.09, 0.1]}>
-      <mesh position={[0.14, 0, 0]} castShadow>
-        <boxGeometry args={[0.28, 0.3, 0.012]} />
-        <meshPhysicalMaterial color="#d7eeff" roughness={0.06} metalness={0} transmission={0.55} thickness={0.02} transparent opacity={0.5} />
-      </mesh>
-    </group>
   );
 }

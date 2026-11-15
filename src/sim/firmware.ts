@@ -47,6 +47,25 @@ export function rgbFrame(mode: RgbMode, color: string, t: number): [string, stri
   }
 }
 
+export interface AutoFanState {
+  on: boolean;
+  /** Pode disparar de novo: rearma quando a casa esfria ou o modo automático é desligado. */
+  armed: boolean;
+}
+
+/**
+ * Ventilação automática com histerese de rearme. Liga quando a temperatura atinge
+ * o limite e o automático está armado; desliga ao esfriar 1 °C. Um "desligar"
+ * manual (`on = false` sem rearmar) vale até a casa esfriar — antes, o automático
+ * religava a cada ciclo e o ventilador não desligava pelo app.
+ */
+export function autoFanStep(state: AutoFanState, hot: boolean, cool: boolean, enabled: boolean): AutoFanState & { changed: 'on' | 'off' | null } {
+  if (!enabled) return { on: false, armed: true, changed: state.on ? 'off' : null };
+  if (cool) return { on: false, armed: true, changed: state.on ? 'off' : null };
+  if (hot && state.armed && !state.on) return { on: true, armed: false, changed: 'on' };
+  return { ...state, changed: null };
+}
+
 function morseSymbol(ms: number) {
   return ms < 320 ? '.' : '-';
 }
@@ -128,7 +147,7 @@ void loop() {
     c.print('Keyestudio Smart Home v2.1 — ESP32');
     c.print('Wi-Fi AP "Keyestudio-SmartHome" ativo · IP 192.168.4.1');
     c.print('LCD 0x27 OK · RFID 0x28 OK · SK6812 x4 OK');
-    Object.assign(c.mem, { ledOn: false, appFan: 0, doorOpen: false, windowOpen: true, doorUntil: 0, lightUntil: 0, alarm: false, raining: false, autoFanOn: false, morse: '', msg: null, msgUntil: 0, bootUntil: c.t + 2200 });
+    Object.assign(c.mem, { ledOn: false, appFan: 0, doorOpen: false, windowOpen: true, doorUntil: 0, lightUntil: 0, alarm: false, raining: false, autoFanOn: false, autoFanArmed: true, morse: '', msg: null, msgUntil: 0, bootUntil: c.t + 2200 });
     c.lcd('hello', 'keyestudio');
   },
   loop(c) {
@@ -141,7 +160,13 @@ void loop() {
     for (const cmd of ev.cmds) {
       switch (cmd.type) {
         case 'led': mem.ledOn = cmd.on; c.print(`[WiFi] LED ${cmd.on ? 'ON' : 'OFF'}`); break;
-        case 'fan': mem.appFan = cmd.speed; c.print(`[WiFi] Ventilador PWM=${cmd.speed}`); break;
+        case 'fan':
+          mem.appFan = cmd.speed;
+          // Comando manual tem prioridade: cancela o automático até a casa esfriar.
+          if (mem.autoFanOn) c.print('Ventilador automático cancelado pelo app');
+          mem.autoFanOn = false;
+          c.print(`[WiFi] Ventilador PWM=${cmd.speed}`);
+          break;
         case 'door': mem.doorOpen = cmd.open; mem.doorUntil = 0; c.print(`[WiFi] Porta ${cmd.open ? 'aberta' : 'fechada'}`); break;
         case 'window': mem.windowOpen = cmd.open; c.print(`[WiFi] Janela ${cmd.open ? 'aberta' : 'fechada'}`); break;
         case 'rgb': c.print(`[WiFi] RGB modo=${cmd.mode}${cmd.color ? ' cor=' + cmd.color : ''}`); break;
@@ -180,13 +205,11 @@ void loop() {
 
     const hot = s.dhtT >= settings.fanTemp;
     const cool = s.dhtT <= settings.fanTemp - 1;
-    if (settings.autoFan && hot && !mem.autoFanOn) {
-      mem.autoFanOn = true;
-      c.print(`Temperatura ${s.dhtT}°C ≥ ${settings.fanTemp}°C → ventilador automático`);
-    } else if ((!settings.autoFan || cool) && mem.autoFanOn) {
-      mem.autoFanOn = false;
-      c.print('Temperatura normalizada → ventilador automático desligado');
-    }
+    const fan = autoFanStep({ on: mem.autoFanOn, armed: mem.autoFanArmed ?? true }, hot, cool, settings.autoFan);
+    mem.autoFanOn = fan.on;
+    mem.autoFanArmed = fan.armed;
+    if (fan.changed === 'on') c.print(`Temperatura ${s.dhtT}°C ≥ ${settings.fanTemp}°C → ventilador automático`);
+    else if (fan.changed === 'off') c.print('Temperatura normalizada → ventilador automático desligado');
 
     if (ev.card) {
       c.print(`RFID UID: ${ev.card}`);
