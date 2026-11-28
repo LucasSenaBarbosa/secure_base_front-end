@@ -26,6 +26,7 @@ const scratch = new THREE.Box3();
 const center = new THREE.Vector3();
 const size = new THREE.Vector3();
 const corner = new THREE.Vector3();
+const HOUSE_CENTER = new THREE.Vector3(0.05, 0.75, 0);
 
 export function moduleBounds(rig: Rig, id: ModuleId) {
   box.makeEmpty();
@@ -50,8 +51,11 @@ export function moduleBounds(rig: Rig, id: ModuleId) {
   return box;
 }
 
-/** Aims the preset viewing direction at the real component, close enough to identify it. */
-export function frameOf(id: ModuleId) {
+/**
+ * Aims the preset viewing direction at the real component, close enough to identify it.
+ * `wide` keeps the house around it in view (automations demo).
+ */
+export function frameOf(id: ModuleId, wide = false) {
   const preset = moduleById[id].view;
   const rig = useRig.getState().rig;
   const bounds = rig ? moduleBounds(rig, id) : box.makeEmpty();
@@ -61,14 +65,24 @@ export function frameOf(id: ModuleId) {
   const radius = Math.max(size.x, size.y, size.z) * 0.62;
   const dir = new THREE.Vector3(...preset.pos).sub(new THREE.Vector3(...preset.target));
   if (INTERIOR_MODULES.includes(id)) dir.set(0.9, 1.55, 0.45);
+  else {
+    // As direções foram pensadas para a casa v1. Se o módulo fica do outro lado da
+    // maquete (ex.: buzzer na frente da v2), olha de fora, do lado em que ele está.
+    const outX = center.x - HOUSE_CENTER.x;
+    const outZ = center.z - HOUSE_CENTER.z;
+    if (dir.x * outX + dir.z * outZ < 0 && Math.hypot(outX, outZ) > 0.2) dir.set(outX, Math.hypot(outX, outZ) * 0.5, outZ);
+  }
   if (dir.lengthSq() < 1e-6) dir.set(0.35, 0.45, 1);
   dir.normalize();
-  const dist = THREE.MathUtils.clamp(radius / Math.tan(THREE.MathUtils.degToRad(14)) / 0.42, 2.15, 6.8);
+  const close = radius / Math.tan(THREE.MathUtils.degToRad(14)) / 0.42;
+  const dist = wide ? THREE.MathUtils.clamp(close * 2, 4.6, 8) : THREE.MathUtils.clamp(close, 2.15, 6.8);
   const side = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), dir);
   if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
   side.normalize();
   const up = new THREE.Vector3().crossVectors(dir, side).normalize();
   const aim = center.clone().addScaledVector(up, -dist * 0.06);
+  // No enquadramento aberto o alvo puxa um pouco para o meio da maquete.
+  if (wide) aim.lerp(HOUSE_CENTER, 0.4);
   const pos = aim.clone().addScaledVector(dir, dist);
   return {
     pos: [pos.x, pos.y, pos.z] as [number, number, number],

@@ -1,6 +1,7 @@
 import { echarts, type ECharts } from './echarts';
 import { Calculator, Hand, Info, Move, Play, Plus, RotateCcw, Save, Sparkles, Trash2, Undo2, Wand2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { DockToggle, useDockMin } from './DockToggle';
 import {
   CRITERIA,
   bestWithinCost,
@@ -11,6 +12,7 @@ import {
   missingFields,
   money,
   pct,
+  reachability,
   signed,
   solutionSummary,
   sortSolutions,
@@ -383,6 +385,10 @@ export function OptimizationPage() {
     setConfigName('');
   };
 
+  // Antes do retorno antecipado: hooks precisam rodar sempre, na mesma ordem.
+  const [dockMin, toggleDock] = useDockMin('optimization');
+  const reach = useMemo(() => (s.draft ? reachability(s.draft) : null), [s.draft]);
+
   if (!s.homes.length) {
     return (
       <div className="page">
@@ -397,7 +403,7 @@ export function OptimizationPage() {
   const busyAuto = s.autoStep !== null;
 
   return (
-    <main className="lab opt">
+    <main className={dockMin ? 'lab opt dock-min' : 'lab opt'}>
       <section className="stage">
         <div className="stage-view">
           {sceneLayout && (
@@ -456,6 +462,7 @@ export function OptimizationPage() {
         )}
       </section>
 
+      <DockToggle min={dockMin} onToggle={toggleDock} />
       <aside className="dock">
         <div className="opt-head">
           <select value={s.homeId} onChange={(e) => { void s.selectHome(e.target.value); }} aria-label="Residência">
@@ -472,6 +479,17 @@ export function OptimizationPage() {
             <Wand2 size={15} /> {busyAuto ? AUTO_LABEL[s.autoStep!] : 'Calcular e posicionar sensores'}
           </button>
           {busyAuto && <div className="opt-progress" role="progressbar" aria-label={AUTO_LABEL[s.autoStep!]}><i data-step={s.autoStep!} /></div>}
+          {reach && missing.length === 0 && !busyAuto && (reach.unreachable.length > 0 || reach.idleTypes.length > 0) && (
+            <div className="opt-warn-box opt-reach" role="status">
+              {reach.unreachable.length > 0 && (
+                <small><b>Nenhum sensor alcança:</b> {reach.unreachable.map((p) => p.name).join(', ')}. Esses pontos ficam sem vigilância em qualquer opção calculada.</small>
+              )}
+              {reach.idleTypes.length > 0 && (
+                <small><b>Não alcançam nenhum ponto:</b> {reach.idleTypes.map((t) => t.name).join(', ')}. Confira o alcance e a abertura.</small>
+              )}
+              <button type="button" onClick={() => setTab('sensores')}>Ver sensores e alcance</button>
+            </div>
+          )}
           {missing.length > 0 && !busyAuto && (
             <div className="opt-missing">
               <small>Falta preencher para calcular:</small>

@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { firmwareById, pad16 } from './firmware';
 import { CARDS, MAX_RPM } from './hardware';
 import { linkFate, type LinkCondition } from './link';
-import { emitRainEvent, sendRainNotification } from './notifications';
+import { emitRainEvent, pushNotice, sendRainNotification } from './notifications';
 import { pirSees } from './world';
 import type {
   Actuators, BoardState, Cmd, Env, Firmware, FirmwareCtx, FirmwareEvents, ModuleId, Note, Sample,
@@ -25,7 +25,8 @@ export interface UiState {
   autoRotate: boolean;
   /** Casa de madeira do kit (v1) ou a maquete premium (v2). */
   model: HouseModel;
-  focus: { target: ModuleId | CameraPreset; nonce: number };
+  /** `wide`: enquadra o componente com a maquete em volta (roteiro de automações). */
+  focus: { target: ModuleId | CameraPreset; nonce: number; wide?: boolean };
 }
 
 interface SimState {
@@ -48,7 +49,7 @@ interface SimState {
   setSettings(p: Partial<Settings>): void;
   setGasThreshold(v: number): void;
   setUi(p: Partial<UiState>): void;
-  focus(target: ModuleId | CameraPreset): void;
+  focus(target: ModuleId | CameraPreset, wide?: boolean): void;
   select(id: ModuleId | null): void;
   pressButton(btn: 'L' | 'R', down: boolean): void;
   tapCard(uid: string): void;
@@ -63,7 +64,7 @@ interface SimState {
 
 const STEP = 50;
 
-const initialEnv: Env = { outdoorTemp: 24, outdoorHumidity: 55, rain: 0, gasLeak: 0, personMode: 'none', personT: null, heater: false, night: false, speed: 5 };
+const initialEnv: Env = { outdoorTemp: 24, outdoorHumidity: 55, rain: 0, gasLeak: 0, personMode: 'none', personT: null, heater: false, period: 'dusk', speed: 5 };
 
 const initialSensors: Sensors = {
   temp: 25, humidity: 52, dhtT: 25, dhtH: 52, gasPpm: 0, gasAdc: 380, gasDetected: false, gasThreshold: 1800,
@@ -139,6 +140,7 @@ export const useSim = create<SimState>()((set, get) => {
     ev,
     mem,
     print: (text) => log(text),
+    notify: pushNotice,
     tone: (seq, loop = false) => {
       toneSeq = seq;
       toneLoop = loop;
@@ -173,7 +175,7 @@ export const useSim = create<SimState>()((set, get) => {
     const windowOpen = clamp(a.windowPos / 180, 0, 1);
     const doorOpen = clamp(a.doorPos / 180, 0, 1);
 
-    const tTarget = env.outdoorTemp + 1.2 + (env.night ? -1.5 : 0.8) + (env.heater ? 14 : 0) - fanFrac * 3.2 - env.rain * 1.5;
+    const tTarget = env.outdoorTemp + 1.2 + (env.period === 'night' ? -1.5 : env.period === 'day' ? 1.8 : 0.8) + (env.heater ? 14 : 0) - fanFrac * 3.2 - env.rain * 1.5;
     const tTau = 110 / (1 + windowOpen * 0.9 + fanFrac * 1.6 + doorOpen * 0.4) * (env.heater ? 0.35 : 1);
     const temp = approach(s.temp, tTarget, dt, tTau);
 
@@ -354,7 +356,7 @@ export const useSim = create<SimState>()((set, get) => {
     setSettings: (p) => set((s) => ({ settings: { ...s.settings, ...p } })),
     setGasThreshold: (v) => set((s) => ({ sensors: { ...s.sensors, gasThreshold: v } })),
     setUi: (p) => set((s) => ({ ui: { ...s.ui, ...p } })),
-    focus: (target) => set((s) => ({ ui: { ...s.ui, focus: { target, nonce: s.ui.focus.nonce + 1 } } })),
+    focus: (target, wide = false) => set((s) => ({ ui: { ...s.ui, focus: { target, nonce: s.ui.focus.nonce + 1, wide } } })),
     select: (id) => {
       set((s) => ({ ui: { ...s.ui, selected: id } }));
       if (id) get().focus(id);

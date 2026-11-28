@@ -1,11 +1,11 @@
 import { CameraControls, ContactShadows, Environment, Html } from '@react-three/drei';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { Bloom, EffectComposer, Noise, Vignette } from '@react-three/postprocessing';
-import { Suspense, useRef, type Ref } from 'react';
+import { Suspense, useRef, type Ref, type RefObject } from 'react';
 import * as THREE from 'three';
 import { moduleById } from '../sim/hardware';
 import { useSim } from '../sim/store';
-import type { ModuleId } from '../sim/types';
+import type { DayPeriod, ModuleId } from '../sim/types';
 import { Effects } from './Effects';
 import { House } from './House';
 import { HouseV2 } from './HouseV2';
@@ -24,8 +24,18 @@ const VIEWS: Record<string, { pos: [number, number, number]; target: [number, nu
   side: { pos: [4.3, 1.55, 0.4], target: [0.05, 0.75, 0] },
 };
 
-const NIGHT = new THREE.Color('#070b14');
-const DAY = new THREE.Color('#10182b');
+/** Céu, chão e luzes de cada período. A tarde é o visual escuro de sempre; o dia é claro de verdade. */
+const LOOKS: Record<DayPeriod, {
+  sky: string; ground: string; grid: number; amb: number; hemi: number; sun: number; sunColor: string;
+  fill: number; env: number; exposure: number; bloom: number;
+}> = {
+  day: { sky: '#9cc7ee', ground: '#7d9070', grid: 0.12, amb: 0.42, hemi: 0.95, sun: 3.1, sunColor: '#fff6e6', fill: 0.7, env: 1.0, exposure: 1.0, bloom: 0.12 },
+  dusk: { sky: '#10182b', ground: '#0c1322', grid: 1, amb: 0.18, hemi: 0.5, sun: 2.1, sunColor: '#ffeedd', fill: 0.45, env: 0.6, exposure: 0.92, bloom: 0.42 },
+  night: { sky: '#070b14', ground: '#080d18', grid: 0.7, amb: 0.05, hemi: 0.12, sun: 0.1, sunColor: '#9fb4ff', fill: 0.04, env: 0.18, exposure: 0.92, bloom: 0.55 },
+};
+const SKY = Object.fromEntries(Object.entries(LOOKS).map(([k, v]) => [k, new THREE.Color(v.sky)])) as Record<DayPeriod, THREE.Color>;
+const GROUND = Object.fromEntries(Object.entries(LOOKS).map(([k, v]) => [k, new THREE.Color(v.ground)])) as Record<DayPeriod, THREE.Color>;
+const SUN = Object.fromEntries(Object.entries(LOOKS).map(([k, v]) => [k, new THREE.Color(v.sunColor)])) as Record<DayPeriod, THREE.Color>;
 
 function CameraRig() {
   const controls = useRef<Cam>(null);
@@ -38,7 +48,7 @@ function CameraRig() {
     if (!cam) return;
     if (applied.current !== focus.nonce) {
       applied.current = focus.nonce;
-      const view = VIEWS[focus.target] ?? (moduleById[focus.target as ModuleId] ? frameOf(focus.target as ModuleId) : undefined);
+      const view = VIEWS[focus.target] ?? (moduleById[focus.target as ModuleId] ? frameOf(focus.target as ModuleId, focus.wide) : undefined);
       if (view) cam.setLookAt(view.pos[0], view.pos[1], view.pos[2], view.target[0], view.target[1], view.target[2], applied.current > 0);
     } else if (auto && !guideBox.active) {
       cam.rotate(dt * 0.16, 0, false);
@@ -60,20 +70,47 @@ function CameraRig() {
   );
 }
 
-export function Lights() {
+/**
+ * Luzes da cena. Sem `period`, segue o período escolhido no Laboratório;
+ * `ground`/`grid`/`bloom` recebem o chão, a grade e o bloom para acompanharem o céu.
+ */
+export function Lights({
+  period: fixed,
+  ground,
+  grid,
+  bloom,
+}: {
+  period?: DayPeriod;
+  ground?: RefObject<THREE.Mesh>;
+  grid?: RefObject<THREE.GridHelper>;
+  bloom?: RefObject<{ intensity: number }>;
+} = {}) {
   const amb = useRef<THREE.AmbientLight>(null!);
   const hemi = useRef<THREE.HemisphereLight>(null!);
   const sun = useRef<THREE.DirectionalLight>(null!);
   const fill = useRef<THREE.DirectionalLight>(null!);
-  useFrame(({ scene }, dt) => {
-    const night = useSim.getState().env.night;
+  useFrame(({ scene, gl }, dt) => {
+    const period = fixed ?? useSim.getState().env.period;
+    const look = LOOKS[period];
     const k = 1 - Math.exp(-dt * 2.2);
+    const damp = (v: number, to: number) => THREE.MathUtils.damp(v, to, 2.2, dt);
     const bg = scene.background;
-    if (bg instanceof THREE.Color) bg.lerp(night ? NIGHT : DAY, k);
-    amb.current.intensity = THREE.MathUtils.damp(amb.current.intensity, night ? 0.05 : 0.18, 2.2, dt);
-    hemi.current.intensity = THREE.MathUtils.damp(hemi.current.intensity, night ? 0.12 : 0.5, 2.2, dt);
-    sun.current.intensity = THREE.MathUtils.damp(sun.current.intensity, night ? 0.1 : 2.1, 2.2, dt);
-    fill.current.intensity = THREE.MathUtils.damp(fill.current.intensity, night ? 0.04 : 0.45, 2.2, dt);
+    if (bg instanceof THREE.Color) bg.lerp(SKY[period], k);
+    amb.current.intensity = damp(amb.current.intensity, look.amb);
+    hemi.current.intensity = damp(hemi.current.intensity, look.hemi);
+    sun.current.intensity = damp(sun.current.intensity, look.sun);
+    sun.current.color.lerp(SUN[period], k);
+    fill.current.intensity = damp(fill.current.intensity, look.fill);
+    scene.environmentIntensity = damp(scene.environmentIntensity ?? 1, look.env);
+    gl.toneMappingExposure = damp(gl.toneMappingExposure, look.exposure);
+    const floor = ground?.current?.material as THREE.MeshStandardMaterial | undefined;
+    floor?.color.lerp(GROUND[period], k);
+    const lines = grid?.current?.material as THREE.LineBasicMaterial | undefined;
+    if (lines) {
+      lines.transparent = true;
+      lines.opacity = damp(lines.opacity, look.grid);
+    }
+    if (bloom?.current) bloom.current.intensity = damp(bloom.current.intensity, look.bloom);
   });
   return (
     <>
@@ -120,6 +157,10 @@ function Beacon() {
 
 export function Scene() {
   const model = useSim((s) => s.ui.model);
+  const exploded = useSim((s) => s.ui.exploded);
+  const ground = useRef<THREE.Mesh>(null!);
+  const grid = useRef<THREE.GridHelper>(null!);
+  const bloom = useRef<{ intensity: number }>(null!);
   return (
     <Canvas
       camera={{ position: [3.6, 2.15, 4.35], fov: 35, near: 0.05, far: 80 }}
@@ -133,18 +174,28 @@ export function Scene() {
       <Suspense fallback={<Html center><span className="loading-3d">Carregando gêmeo digital…</span></Html>}>
         {model === 'v2' ? <HouseV2 mode="lab" /> : <><House /><Effects /></>}
         <Environment preset="city" environmentIntensity={0.6} />
-        <ContactShadows position={[0, -0.02, 0]} opacity={0.58} scale={10} blur={2.1} far={3} color="#05070c" />
+        {/* Na v2 a maquete inteira só se move ao explodir: a sombra de contato é refeita nessa hora, não a cada quadro. */}
+        <ContactShadows
+          key={model === 'v2' ? `v2-${exploded}` : 'v1'}
+          frames={model === 'v2' ? 110 : Infinity}
+          position={[0, -0.02, 0]}
+          opacity={0.58}
+          scale={10}
+          blur={2.1}
+          far={3}
+          color="#05070c"
+        />
       </Suspense>
-      <Lights />
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.03, 0]} receiveShadow>
+      <Lights ground={ground} grid={grid} bloom={bloom} />
+      <mesh ref={ground} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.03, 0]} receiveShadow>
         <circleGeometry args={[7.5, 72]} />
         <meshStandardMaterial color="#0c1322" roughness={0.92} metalness={0.04} />
       </mesh>
-      <gridHelper args={[14, 40, '#1c2838', '#121a28']} position={[0, -0.025, 0]} />
+      <gridHelper ref={grid} args={[14, 40, '#1c2838', '#121a28']} position={[0, -0.025, 0]} />
       <Beacon />
       <CameraRig />
       <EffectComposer multisampling={0}>
-        <Bloom intensity={0.42} luminanceThreshold={0.78} luminanceSmoothing={0.28} mipmapBlur />
+        <Bloom ref={bloom as unknown as Ref<never>} intensity={0.42} luminanceThreshold={0.78} luminanceSmoothing={0.28} mipmapBlur />
         <Vignette eskil={false} offset={0.18} darkness={0.42} />
         <Noise opacity={0.006} />
       </EffectComposer>

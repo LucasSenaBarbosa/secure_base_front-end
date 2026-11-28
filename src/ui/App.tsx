@@ -5,6 +5,7 @@ import { onRainEvent, type RainEvent } from '../sim/notifications';
 import { useSim, type Page } from '../sim/store';
 import { Logo } from './Logo';
 import { LoginScreen } from './Login';
+import { NotificationBell } from './Notifications';
 import { ThemeLauncher } from './ThemeDrawer';
 import { useSession } from './session';
 
@@ -129,6 +130,7 @@ export function App() {
           <div className="crumbs">SecureBase <span>/</span> <b>{NAV.find((n) => n.id === activePage)?.label}</b></div>
           <div className="top-tools">
             <div className="top-meta"><span>COM3</span><i /><span>115200 baud</span></div>
+            <NotificationBell />
             <ThemeLauncher />
             <span className="who">{user.name}</span>
             <button className="icon-btn" onClick={signOut} aria-label="Sair"><LogOut size={15} /></button>

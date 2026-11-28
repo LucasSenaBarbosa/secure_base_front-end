@@ -180,17 +180,20 @@ void loop() {
     if (gas && !mem.alarm) {
       mem.alarm = true;
       c.print(`ALERTA: gás detectado! ADC=${s.gasAdc}`);
+      c.notify('alert', 'Vazamento de gás', `MQ-2 detectou gás (ADC ${s.gasAdc}). Sirene ligada.`);
       c.tone(SONGS.siren.notes, true);
     } else if (!gas && mem.alarm) {
       mem.alarm = false;
       c.noTone();
       c.print('Gás dissipado — sistema normal');
+      c.notify('ok', 'Gás dissipado', 'O ar voltou ao normal.');
     }
 
     const wasRaining = mem.raining;
     mem.raining = s.steamAdc > (wasRaining ? 1200 : 1600);
     if (mem.raining && !wasRaining) {
       c.print(`Chuva detectada (vapor=${s.steamAdc})`);
+      c.notify('warn', 'Chuva detectada', settings.autoWindow ? 'A janela está fechando automaticamente.' : 'Fechamento automático da janela desligado no app.');
       if (settings.autoWindow) {
         mem.windowOpen = false;
         c.print('→ Fechando janela automaticamente');
@@ -200,7 +203,10 @@ void loop() {
       c.print('Sensor de vapor seco — chuva parou');
     }
 
-    if (ev.pirRise) c.print('PIR: movimento detectado');
+    if (ev.pirRise) {
+      c.print('PIR: movimento detectado');
+      c.notify('info', 'Movimento detectado', 'O sensor PIR percebeu alguém na casa.');
+    }
     if (settings.autoLight && s.pir) mem.lightUntil = t + 5000;
 
     const hot = s.dhtT >= settings.fanTemp;
@@ -219,10 +225,12 @@ void loop() {
         mem.doorUntil = t + 4000;
         c.tone(SONGS.ok.notes);
         c.print('Cartão autorizado → porta aberta por 4 s');
+        c.notify('ok', 'Porta aberta por cartão', `Cartão ${ev.card} autorizado.`);
         flash('Bem-vindo!', ev.card);
       } else {
         c.tone(SONGS.error.notes);
         c.print('Cartão NÃO autorizado');
+        c.notify('alert', 'Cartão não autorizado', `Tentativa de acesso com o cartão ${ev.card}.`);
         flash('Acesso negado', ev.card);
       }
     }
@@ -236,15 +244,18 @@ void loop() {
       if (!mem.morse) {
         c.tone(SONGS.doorbell.notes);
         c.print('Campainha tocada');
+        c.notify('info', 'Campainha', 'Tem alguém na porta.');
         flash('Ding-dong!', 'Visita na porta');
       } else if (settings.morseAccess && mem.morse === MORSE_PASSWORD) {
         mem.doorUntil = t + 4000;
         c.tone(SONGS.ok.notes);
         c.print('Senha Morse correta → porta aberta');
+        c.notify('ok', 'Porta aberta por senha', 'Senha Morse correta.');
         flash('Senha correta', 'Porta aberta');
       } else {
         c.tone(SONGS.error.notes);
         c.print(`Senha Morse incorreta (${mem.morse})`);
+        c.notify('warn', 'Senha Morse incorreta', `Digitado: ${mem.morse}`);
         flash('Senha errada', mem.morse);
       }
       mem.morse = '';
@@ -630,8 +641,8 @@ void loop() {
   setup(c) { c.mem.alarm = false; },
   loop(c) {
     const g = c.s.gasDetected;
-    if (g && !c.mem.alarm) { c.mem.alarm = true; c.tone(SONGS.siren.notes, true); }
-    if (!g && c.mem.alarm) { c.mem.alarm = false; c.noTone(); c.print('Ar seguro'); }
+    if (g && !c.mem.alarm) { c.mem.alarm = true; c.tone(SONGS.siren.notes, true); c.notify('alert', 'Vazamento de gás', 'MQ-2 detectou gás. Sirene e ventilação ligadas.'); }
+    if (!g && c.mem.alarm) { c.mem.alarm = false; c.noTone(); c.print('Ar seguro'); c.notify('ok', 'Gás dissipado', 'O ar voltou ao normal.'); }
     if (g && c.every('gas', 700)) c.print('Perigo! Gas detectado');
     c.a.fanPwm = g ? 255 : 0;
     c.lcd(g ? 'Perigo! Gas' : 'Ar seguro', g ? 'Evacue o local' : `MQ-2 ADC ${c.s.gasAdc}`);
@@ -670,13 +681,13 @@ void loop() {
     const show = (l0: string, l1: string) => { mem.msg = [l0, l1]; mem.msgUntil = t + 3000; };
     if (ev.card) {
       c.print(`UID: ${ev.card}`);
-      if (AUTHORIZED.has(ev.card)) { mem.until = t + 3000; c.tone(SONGS.ok.notes); show('Acesso liberado', ev.card); }
-      else { c.tone(SONGS.error.notes); show('Acesso negado', ev.card); }
+      if (AUTHORIZED.has(ev.card)) { mem.until = t + 3000; c.tone(SONGS.ok.notes); show('Acesso liberado', ev.card); c.notify('ok', 'Porta aberta por cartão', `Cartão ${ev.card} autorizado.`); }
+      else { c.tone(SONGS.error.notes); show('Acesso negado', ev.card); c.notify('alert', 'Cartão não autorizado', `Tentativa de acesso com o cartão ${ev.card}.`); }
     }
     if (ev.releaseL !== null) { mem.morse = (mem.morse + morseSymbol(ev.releaseL)).slice(-8); c.tone([[1800, 45]]); }
     if (ev.releaseR !== null) {
-      if (mem.morse === MORSE_PASSWORD) { mem.until = t + 3000; c.tone(SONGS.ok.notes); show('Senha correta', 'Porta aberta'); c.print('Senha correta'); }
-      else { c.tone(SONGS.error.notes); show('Senha errada', mem.morse || '(vazia)'); c.print(`Senha errada: ${mem.morse}`); }
+      if (mem.morse === MORSE_PASSWORD) { mem.until = t + 3000; c.tone(SONGS.ok.notes); show('Senha correta', 'Porta aberta'); c.print('Senha correta'); c.notify('ok', 'Porta aberta por senha', 'Senha Morse correta.'); }
+      else { c.tone(SONGS.error.notes); show('Senha errada', mem.morse || '(vazia)'); c.print(`Senha errada: ${mem.morse}`); c.notify('warn', 'Senha Morse incorreta', `Digitado: ${mem.morse || '(vazia)'}`); }
       mem.morse = '';
     }
     c.a.door = t < mem.until ? OPEN : CLOSED;

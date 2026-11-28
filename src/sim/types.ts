@@ -6,6 +6,9 @@ export type RgbMode = 'off' | 'static' | 'rainbow' | 'breath' | 'chase' | 'alarm
 
 export type PersonMode = 'none' | 'walk' | 'stay';
 
+/** Período do dia na cena: muda luz, céu e o quanto a casa esquenta. */
+export type DayPeriod = 'day' | 'dusk' | 'night';
+
 export interface Env {
   outdoorTemp: number;
   outdoorHumidity: number;
@@ -15,7 +18,7 @@ export interface Env {
   /** 0..1 progress of the walking figure, null when nobody is around */
   personT: number | null;
   heater: boolean;
-  night: boolean;
+  period: DayPeriod;
   speed: number;
 }
 
@@ -113,6 +116,9 @@ export interface FirmwareEvents {
   cmds: Cmd[];
 }
 
+/** Gravidade de um aviso da central de notificações. */
+export type NoticeLevel = 'alert' | 'warn' | 'info' | 'ok';
+
 export interface FirmwareCtx {
   t: number;
   dt: number;
@@ -122,6 +128,8 @@ export interface FirmwareCtx {
   ev: FirmwareEvents;
   mem: Record<string, any>;
   print(text: string): void;
+  /** Aviso para a central de notificações (sino do cabeçalho). */
+  notify(level: NoticeLevel, title: string, body?: string): void;
   tone(seq: Note[], loop?: boolean): void;
   noTone(): void;
   toneBusy: boolean;

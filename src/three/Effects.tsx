@@ -136,21 +136,30 @@ function GasCloud() {
   );
 }
 
-function Droplets() {
+type Vec3 = [number, number, number];
+
+// Posições da casa v1; constantes para não reiniciar as animações a cada render.
+const V1_STEAM: Vec3 = [-0.36, 1.35, 0.43];
+const V1_STEAM_TILT: Vec3 = [0.72, 0, 0];
+const V1_CARD: Vec3 = [-0.71, 0.8, 0.84];
+const V1_READER: Vec3 = [-0.71, 0.8, 0.76];
+
+/** Gotas sobre o sensor de vapor; `position`/`rotation` seguem a placa do sensor em cada casa. */
+export function Droplets({ position = V1_STEAM, rotation = V1_STEAM_TILT, scale = 1 }: { position?: Vec3; rotation?: Vec3; scale?: number }) {
   const ref = useRef<THREE.Group>(null!);
   useFrame(() => {
     const w = useSim.getState().sensors.steamWater;
     ref.current.visible = w > 0.02;
     ref.current.children.forEach((c, i) => {
       const s = Math.max(0, Math.min(1, w * 3 - i * 0.5));
-      c.scale.setScalar(0.0001 + s);
+      c.scale.setScalar((0.0001 + s) * scale);
     });
   });
   const drops: [number, number, number][] = [[0, 0, 0.035], [0.05, -0.03, 0.026], [-0.05, 0.02, 0.03], [0.02, 0.05, 0.022]];
   return (
-    <group ref={ref} position={[-0.36, 1.35, 0.43]} rotation={[0.72, 0, 0]}>
+    <group ref={ref} position={position} rotation={rotation}>
       {drops.map(([x, y, r], i) => (
-        <mesh key={i} position={[x, 0, y]} scale={0.0001}>
+        <mesh key={i} position={[x * scale, 0, y * scale]} scale={0.0001}>
           <sphereGeometry args={[r, 20, 12]} />
           <meshPhysicalMaterial color="#9fd3ff" roughness={0.02} transmission={0.6} thickness={0.05} transparent opacity={0.75} />
         </mesh>
@@ -212,7 +221,10 @@ function PirCone() {
   );
 }
 
-function Visitor() {
+export type VisitorPath = (t: number) => { x: number; z: number; heading: number };
+
+/** Visitante que passa pela porta. `path` e `scale` adaptam o trajeto e o tamanho a cada casa. */
+export function Visitor({ path = personPos, scale = 1 }: { path?: VisitorPath; scale?: number }) {
   const ref = useRef<THREE.Group>(null!);
   const legL = useRef<THREE.Group>(null!);
   const legR = useRef<THREE.Group>(null!);
@@ -226,20 +238,20 @@ function Visitor() {
     fade.current = THREE.MathUtils.damp(fade.current, t === null ? 0 : 1, 6, dt);
     ref.current.visible = fade.current > 0.01;
     if (t === null) return;
-    const p = personPos(t);
+    const p = path(t);
     const moving = env.personMode === 'walk' && Math.abs(t - 0.5) > 0.04;
     ref.current.position.x = THREE.MathUtils.damp(ref.current.position.x, p.x, 8, dt);
     ref.current.position.z = THREE.MathUtils.damp(ref.current.position.z, p.z, 8, dt);
     const heading = moving ? p.heading : Math.PI;
     ref.current.rotation.y = dampAngle(ref.current.rotation.y, heading, 6, dt);
-    ref.current.scale.setScalar(fade.current);
+    ref.current.scale.setScalar(fade.current * scale);
     walk.current += dt * (moving ? 9 : 0);
     const s = moving ? Math.sin(walk.current) * 0.55 : 0;
     legL.current.rotation.x = s;
     legR.current.rotation.x = -s;
     armL.current.rotation.x = -s * 0.8;
     armR.current.rotation.x = moving ? s * 0.8 : -1.1 + Math.sin(performance.now() / 160) * 0.35;
-    ref.current.position.y = moving ? Math.abs(Math.cos(walk.current)) * 0.01 : 0;
+    ref.current.position.y = moving ? Math.abs(Math.cos(walk.current)) * 0.01 * scale : 0;
   });
   const skin = <meshStandardMaterial color="#e9ecf5" roughness={0.35} metalness={0.05} />;
   const accent = <meshStandardMaterial color="#7c6cff" roughness={0.4} emissive="#4a37ff" emissiveIntensity={0.4} />;
@@ -297,29 +309,44 @@ function cardFace(label: string, uid: string, color: string) {
   return tex;
 }
 
-function RfidCard() {
+/**
+ * Cartão (ou chaveiro) que voa até o leitor quando alguém aproxima um cartão.
+ * `target` é o ponto logo à frente do leitor (que olha para +z) e `scale` o tamanho
+ * do cartão em relação ao leitor da casa v1.
+ */
+export function RfidCard({ target = V1_CARD, scale = 1 }: { target?: Vec3; scale?: number }) {
   const group = useRef<THREE.Group>(null!);
   const tap = useSim((s) => s.tap);
   const faces = useMemo(() => Object.fromEntries(CARDS.map((c) => [c.uid, cardFace(c.label, c.uid, c.color)])), []);
   const card = CARDS.find((c) => c.uid === tap?.uid) ?? CARDS[0];
   const isFob = card.uid === CARDS[1].uid;
+  // Toque anterior à montagem (ex.: trocar v1 ↔ v2) não deve repetir o voo do cartão.
+  const seen = useRef(tap?.nonce ?? 0);
+
+  useEffect(() => () => Object.values(faces).forEach((tex) => tex.dispose()), [faces]);
 
   useEffect(() => {
-    if (!tap) return;
+    if (!tap || tap.nonce === seen.current) return;
     const g = group.current;
+    const [x, y, z] = target;
+    // O voo até o leitor encolhe menos que o cartão, para continuar visível na casa maior.
+    const reach = Math.max(scale, 0.6);
     const tl = gsap.timeline();
     tl.set(g, { visible: true })
-      .set(g.position, { x: 2.1, y: 1.5, z: 2.6 })
+      .set(g.position, { x: x + 2.81 * reach, y: y + 0.7 * reach, z: z + 1.76 * reach })
       .set(g.rotation, { x: -0.4, y: -1.1, z: 0.3 })
-      .set(g.scale, { x: 1, y: 1, z: 1 })
-      .to(g.position, { x: -0.71, y: 0.8, z: 0.84, duration: 0.75, ease: 'power3.out' }, 0)
+      .set(g.scale, { x: scale, y: scale, z: scale })
+      .to(g.position, { x, y, z, duration: 0.75, ease: 'power3.out' }, 0)
       .to(g.rotation, { x: 0, y: 0, z: 0, duration: 0.75, ease: 'power3.out' }, 0)
-      .to(g.position, { z: 0.81, duration: 0.15, yoyo: true, repeat: 1, ease: 'sine.inOut' }, 0.8)
-      .to(g.position, { x: 0.4, y: 1.3, z: 2.4, duration: 0.6, ease: 'power2.in' }, 2.1)
+      .to(g.position, { z: z - 0.03 * scale, duration: 0.15, yoyo: true, repeat: 1, ease: 'sine.inOut' }, 0.8)
+      .to(g.position, { x: x + 1.11 * reach, y: y + 0.5 * reach, z: z + 1.56 * reach, duration: 0.6, ease: 'power2.in' }, 2.1)
       .to(g.scale, { x: 0.001, y: 0.001, z: 0.001, duration: 0.6, ease: 'power2.in' }, 2.1)
       .set(g, { visible: false });
-    return () => { tl.kill(); };
-  }, [tap]);
+    return () => {
+      tl.kill();
+      g.visible = false;
+    };
+  }, [tap, target, scale]);
 
   return (
     <group ref={group} visible={false}>
@@ -342,7 +369,8 @@ function RfidCard() {
   );
 }
 
-function ReaderPulse() {
+/** Ondas do leitor RFID enquanto há cartão no campo. */
+export function ReaderPulse({ position = V1_READER, scale = 1 }: { position?: Vec3; scale?: number }) {
   const ref = useRef<THREE.Group>(null!);
   const phase = useRef(0);
   const level = useRef(0);
@@ -353,12 +381,12 @@ function ReaderPulse() {
     phase.current = (phase.current + dt * 1.6) % 1;
     ref.current.children.forEach((c, i) => {
       const s = (phase.current + i / 2) % 1;
-      c.scale.setScalar(0.06 + s * 0.3);
+      c.scale.setScalar((0.06 + s * 0.3) * scale);
       ((c as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = (1 - s) * 0.7 * level.current;
     });
   });
   return (
-    <group ref={ref} position={[-0.71, 0.8, 0.76]}>
+    <group ref={ref} position={position}>
       {[0, 1].map((i) => (
         <mesh key={i}>
           <ringGeometry args={[0.9, 1, 64]} />

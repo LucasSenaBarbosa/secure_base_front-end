@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canDetect,
+  reachability,
   bestSolution,
   bestWithinCost,
   costSteps,
@@ -176,5 +178,37 @@ describe('signed', () => {
     expect(signed(0, String)).toBe('=');
     expect(signed(5, String)).toBe('+5');
     expect(signed(-5, String)).toBe('−5');
+  });
+});
+
+describe('reachability', () => {
+  const rooms = new Map(layout.rooms.map((r) => [r.id, r]));
+  const [pir, vib] = layout.sensor_types;
+  const [teto, batente] = layout.candidate_points;
+  const porta = layout.critical_points[0];
+
+  it('segue a regra de detecção da API: alcance 3D e ambiente', () => {
+    expect(canDetect(pir, teto, porta, rooms)).toBe(true);
+    expect(canDetect(vib, batente, porta, rooms)).toBe(false);
+    expect(canDetect({ ...pir, range: 0.2 }, teto, porta, rooms)).toBe(false);
+    const outro = { ...layout.rooms[0], id: 'outro', visible_room_ids: [] as string[] };
+    const comOutro = new Map([...rooms, ['outro', outro]]);
+    expect(canDetect(pir, { ...teto, room_id: 'outro' }, porta, comOutro)).toBe(false);
+    comOutro.set('outro', { ...outro, visible_room_ids: ['sala'] });
+    expect(canDetect(pir, { ...teto, room_id: 'outro' }, porta, comOutro)).toBe(true);
+  });
+
+  it('respeita a abertura horizontal do sensor', () => {
+    const lado = { ...teto, position: [0.5, 0, 0] as [number, number, number] };
+    expect(canDetect(pir, { ...lado, direction: [-1, 0, 0] }, porta, rooms)).toBe(true);
+    expect(canDetect(pir, { ...lado, direction: [1, 0, 0] }, porta, rooms)).toBe(false);
+  });
+
+  it('aponta pontos que nenhum sensor alcança e tipos sem utilidade', () => {
+    expect(reachability(layout)).toEqual({ unreachable: [], idleTypes: [vib] });
+    const curto = { ...layout, sensor_types: layout.sensor_types.map((t) => (t.id === 'pir' ? { ...t, range: 0.2 } : t)) };
+    const r = reachability(curto);
+    expect(r.unreachable.map((p) => p.id)).toEqual(['p']);
+    expect(r.idleTypes.map((t) => t.id)).toEqual(['pir', 'vib']);
   });
 });

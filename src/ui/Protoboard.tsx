@@ -1,5 +1,6 @@
 import { CircuitBoard, Pause, Play, Smartphone, SkipForward, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { DockToggle, useDockMin } from './DockToggle';
 import type { Cmd } from '../sim/types';
 import { NET_BY_ID, NETS, netFocus, type NetGroup } from '../sim/wiring';
 import { useSim } from '../sim/store';
@@ -29,7 +30,7 @@ const DEMO_STEPS: DemoStep[] = [
   { net: 'window', title: 'Abrindo a janela (segundo servo)', kind: 'act', cmd: { type: 'window', open: true } },
   { net: 'door', title: 'Fechando a porta', kind: 'act', cmd: { type: 'door', open: false } },
   { net: 'window', title: 'Fechando a janela', kind: 'act', cmd: { type: 'window', open: false } },
-  { net: 'fanA', title: 'Acionando o ventilador (driver PWM)', kind: 'act', cmd: { type: 'fan', speed: 1 } },
+  { net: 'fanA', title: 'Acionando o ventilador (driver PWM)', kind: 'act', cmd: { type: 'fan', speed: 200 } },
   { net: 'buzzer', title: 'Testando o buzzer (campainha)', kind: 'act', cmd: { type: 'music', song: 'doorbell' } },
   { net: 'fanA', title: 'Parando o ventilador', kind: 'act', cmd: { type: 'fan', speed: 0 } },
   { net: 'sda', title: 'Lendo LCD e RFID pelo barramento I²C', kind: 'sense' },
@@ -118,9 +119,10 @@ export function ProtoboardPage() {
   const current = selected ? NET_BY_ID[selected] : null;
   const hint = NET_BY_ID[hover ?? selected ?? ''];
   const visible = NETS.filter((net) => group === 'all' || net.group === group);
+  const [dockMin, toggleDock] = useDockMin('protoboard');
 
   return (
-    <div className="proto">
+    <div className={dockMin ? 'proto dock-min' : 'proto'}>
       <section className="stage">
         <div className="stage-view">
           <BreadboardScene selected={selected} onSelect={setSelected} onHover={setHover} />
@@ -148,11 +150,12 @@ export function ProtoboardPage() {
           </div>
         )}
       </section>
+      <DockToggle min={dockMin} onToggle={toggleDock} />
       <aside className="dock proto-dock">
         <div className="proto-head">
           <span className="eyebrow">Ligações · mesmo firmware da casa</span>
           <h2>Protoboard</h2>
-          <p>Cada módulo do KS5009 está encaixado na placa de 830 pontos. Clique num fio ou num componente para ver por onde a corrente passa e o que o pino está fazendo agora.</p>
+          <p>Os módulos do KS5009 ficam em volta da placa de 830 pontos, ligados por jumpers ao ESP32 DevKit encaixado no meio dela. Clique num fio ou num componente para ver por onde a corrente passa e o que o pino está fazendo agora.</p>
         </div>
         <div className="proto-filters">
           {FILTERS.map((item) => (

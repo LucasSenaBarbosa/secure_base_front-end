@@ -1,4 +1,4 @@
-import type { HomeLayout, Metrics, SensorPlacement, Solution } from './types';
+import type { CandidatePoint, CriticalPoint, HomeLayout, Metrics, Room, SensorPlacement, SensorType, Solution } from './types';
 
 const EPS = 1e-9;
 
@@ -133,6 +133,57 @@ export function missingFields(layout: HomeLayout): MissingField[] {
 
 export function missingInputs(layout: HomeLayout): string[] {
   return missingFields(layout).map((field) => field.label);
+}
+
+/**
+ * Se um sensor do tipo no candidato consegue detectar o ponto: mesma regra de
+ * `detection_probability` da API (ambiente igual ou visível, distância 3D até o
+ * alcance e dentro da abertura horizontal).
+ */
+export function canDetect(type: SensorType, candidate: CandidatePoint, point: CriticalPoint, rooms: Map<string, Room>): boolean {
+  const room = rooms.get(candidate.room_id);
+  if (!room) return false;
+  if (point.room_id !== candidate.room_id && !room.visible_room_ids.includes(point.room_id)) return false;
+  const [dx, dy, dz] = [0, 1, 2].map((i) => point.position[i] - candidate.position[i]);
+  if (Math.hypot(dx, dy, dz) > type.range + EPS) return false;
+  if (type.field_of_view_deg >= 360) return true;
+  const heading = candidate.direction
+    ? [candidate.direction[0], candidate.direction[2]]
+    : [(room.min_xz[0] + room.max_xz[0]) / 2 - candidate.position[0], (room.min_xz[1] + room.max_xz[1]) / 2 - candidate.position[2]];
+  const headingLen = Math.hypot(heading[0], heading[1]);
+  const flat = Math.hypot(dx, dz);
+  if (headingLen < EPS || flat < EPS) return true;
+  const cos = (dx * heading[0] + dz * heading[1]) / (flat * headingLen);
+  const angle = (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI;
+  return angle <= type.field_of_view_deg / 2 + EPS;
+}
+
+/**
+ * O que o layout impede de antemão: pontos vigiados que nenhum sensor alcança
+ * (de nenhum ponto de instalação) e tipos que não alcançam ponto algum. Sem isso
+ * o NSGA-II "não melhora" e a tela não diz por quê.
+ */
+export function reachability(layout: HomeLayout): { unreachable: CriticalPoint[]; idleTypes: SensorType[] } {
+  const rooms = new Map(layout.rooms.map((r) => [r.id, r]));
+  const types = new Map(layout.sensor_types.map((t) => [t.id, t]));
+  const reached = new Set<string>();
+  const useful = new Set<string>();
+  for (const candidate of layout.candidate_points) {
+    for (const typeId of candidate.allowed_sensor_type_ids) {
+      const type = types.get(typeId);
+      if (!type) continue;
+      for (const point of layout.critical_points) {
+        if (!canDetect(type, candidate, point, rooms)) continue;
+        reached.add(point.id);
+        useful.add(type.id);
+      }
+    }
+  }
+  const offered = new Set(layout.candidate_points.flatMap((c) => c.allowed_sensor_type_ids));
+  return {
+    unreachable: layout.critical_points.filter((p) => !reached.has(p.id)),
+    idleTypes: layout.sensor_types.filter((t) => offered.has(t.id) && !useful.has(t.id)),
+  };
 }
 
 /** `id` do elemento de um campo do formulário, a partir da chave de `missingFields`. */

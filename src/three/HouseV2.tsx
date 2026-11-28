@@ -1,5 +1,5 @@
 import { useGLTF } from '@react-three/drei';
-import { useFrame, type ThreeEvent } from '@react-three/fiber';
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import gsap from 'gsap';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
@@ -7,13 +7,15 @@ import { playClick } from '../sim/audio';
 import { MAX_RPM } from '../sim/hardware';
 import { LCD_H, LCD_W, drawLcd } from '../sim/lcd';
 import { useSim } from '../sim/store';
-import type { ModuleId } from '../sim/types';
+import type { DayPeriod, ModuleId } from '../sim/types';
+import { Droplets, ReaderPulse, RfidCard, Visitor, type VisitorPath } from './Effects';
 import { advanceRotor, hornAngle, tiltAngle } from './motion';
 import type { Rig } from './rig';
 import { useRig } from './rig';
 import { HOUSE_V2_URL, buildHouseV2, disposeMaterials, type V2House } from './v2model';
 
 const noRaycast = () => {};
+const FLAT: [number, number, number] = [0, 0, 0];
 
 const moduleOf = (o: THREE.Object3D | null): ModuleId | null => {
   for (let n = o; n; n = n.parent) if (n.userData.module) return n.userData.module as ModuleId;
@@ -34,8 +36,8 @@ function publishRig(model: V2House, setRig: (rig: Rig | null) => void) {
     doorHorn: (model.doorHorn as THREE.Group) ?? dummy,
     windowHorn: (model.windowHorn as THREE.Group) ?? dummy,
     windowSash: (model.tiltWindow as THREE.Group) ?? dummy,
-    btnL: dummy,
-    btnR: dummy,
+    btnL: (model.btnL as THREE.Group) ?? dummy,
+    btnR: (model.btnR as THREE.Group) ?? dummy,
     ledMat: mat,
     rgbMats: model.rgb ? [model.rgb] : [],
     lcdCanvas: document.createElement('canvas'),
@@ -46,10 +48,70 @@ function publishRig(model: V2House, setRig: (rig: Rig | null) => void) {
   });
 }
 
+type Vec3 = [number, number, number];
+
+/** Tamanho do leitor RFID da v1 (altura), para escalar o cartão ao leitor da v2. */
+const V1_READER_HEIGHT = 0.51;
+
+interface Anchors {
+  card: Vec3;
+  reader: Vec3;
+  readerScale: number;
+  steam: Vec3 | null;
+  steamScale: number;
+  visitor: VisitorPath;
+}
+
+/**
+ * Pontos da v2 onde ficam o cartão RFID, as gotas do sensor de vapor e o trajeto do
+ * visitante. Medidos no próprio modelo (já escalado), na posição montada.
+ */
+function measureAnchors(model: V2House): Anchors {
+  model.root.updateMatrixWorld(true);
+  const boxOf = (meshes: THREE.Mesh[] | undefined) => {
+    const box = new THREE.Box3();
+    meshes?.forEach((mesh) => { if (mesh.visible) box.expandByObject(mesh); });
+    return box;
+  };
+  const reader = boxOf(model.modules.get('rfid'));
+  const rc = reader.isEmpty() ? new THREE.Vector3(-0.15, 0.49, 0.43) : reader.getCenter(new THREE.Vector3());
+  const front = reader.isEmpty() ? 0.43 : reader.max.z;
+  const readerScale = reader.isEmpty() ? 0.45 : (reader.max.y - reader.min.y) / V1_READER_HEIGHT;
+
+  const steamBox = boxOf(model.modules.get('steam'));
+  const steamSize = steamBox.getSize(new THREE.Vector3());
+  const steam: Vec3 | null = steamBox.isEmpty() ? null : [steamBox.getCenter(new THREE.Vector3()).x, steamBox.max.y, steamBox.getCenter(new THREE.Vector3()).z];
+
+  const doorBox = new THREE.Box3();
+  if (model.door) doorBox.setFromObject(model.door);
+  const door = doorBox.isEmpty() ? new THREE.Vector3(0.12, 0, 0.4) : doorBox.getCenter(new THREE.Vector3());
+  // Chega pela frente-esquerda, para diante da escada da entrada e sai pela esquerda,
+  // sem atravessar a base técnica (LCD, botões e ESP32) à direita da entrada.
+  const A = { x: door.x - 2.7, z: door.z + 1.9 };
+  const B = { x: door.x, z: door.z + 0.62 };
+  const C = { x: door.x - 2.7, z: door.z + 0.75 };
+  const visitor: VisitorPath = (t) => {
+    const k = t < 0.5 ? t / 0.5 : (t - 0.5) / 0.5;
+    const ease = k * k * (3 - 2 * k);
+    const [p, q] = t < 0.5 ? [A, B] : [B, C];
+    return { x: p.x + (q.x - p.x) * ease, z: p.z + (q.z - p.z) * ease, heading: Math.atan2(q.x - p.x, q.z - p.z) };
+  };
+
+  return {
+    card: [rc.x, rc.y, front + 0.07 * readerScale],
+    reader: [rc.x, rc.y, front + 0.005],
+    readerScale,
+    steam,
+    steamScale: Math.max(steamSize.x, steamSize.z) / 0.34,
+    visitor,
+  };
+}
+
 /** `xray` força paredes translúcidas fora do Lab (ex.: página de otimização). */
 export function HouseV2({ mode, xray: forcedXray }: { mode: 'lab' | 'show'; xray?: boolean }) {
   const { scene } = useGLTF(HOUSE_V2_URL);
   const model = useMemo(() => buildHouseV2(scene), [scene]);
+  const anchors = useMemo(() => measureAnchors(model), [model]);
   const explode = useRef({ v: 0 });
   const fanAngle = useRef(0);
   const held = useRef({ L: false, R: false });
@@ -183,8 +245,19 @@ export function HouseV2({ mode, xray: forcedXray }: { mode: 'lab' | 'show'; xray
     return geo;
   }, []);
 
+  // O mapa de sombras era o maior custo da v2 (milhares de faces). Quase tudo é
+  // parado, então ele é refeito a cada 4 quadros (~15 Hz), não a cada quadro.
+  const gl = useThree((s) => s.gl);
+  const shadowTick = useRef(0);
+  useEffect(() => {
+    gl.shadowMap.autoUpdate = false;
+    gl.shadowMap.needsUpdate = true;
+    return () => { gl.shadowMap.autoUpdate = true; };
+  }, [gl]);
+
   useFrame((state, dt) => {
     const d = Math.min(dt, 0.05);
+    if (shadowTick.current++ % 4 === 0) state.gl.shadowMap.needsUpdate = true;
     const e = explode.current.v;
     for (const piece of model.pieces) {
       piece.obj.position.copy(piece.base).addScaledVector(piece.dir, e);
@@ -194,7 +267,7 @@ export function HouseV2({ mode, xray: forcedXray }: { mode: 'lab' | 'show'; xray
     let windowPos = 0;
     let fanRpm = 0;
     let ledLevel = 0.72;
-    let night = true;
+    let period: DayPeriod = 'night';
     if (mode === 'show') {
       const t = state.clock.elapsedTime;
       if (!reduce.current) {
@@ -211,7 +284,7 @@ export function HouseV2({ mode, xray: forcedXray }: { mode: 'lab' | 'show'; xray
       doorOpen = act.doorPos / 180;
       fanRpm = Math.abs(act.fanRpm);
       ledLevel = act.led / 255;
-      night = env.night;
+      period = env.period;
       if (model.rgb) {
         sum.setRGB(0, 0, 0);
         act.rgb.forEach((hex) => sum.add(color.set(hex)));
@@ -245,7 +318,7 @@ export function HouseV2({ mode, xray: forcedXray }: { mode: 'lab' | 'show'; xray
     if (model.yellow) {
       model.yellow.emissiveIntensity = THREE.MathUtils.damp(model.yellow.emissiveIntensity, 0.35 + ledLevel * 5.5, 10, d);
     }
-    const warm = (night ? 1.7 : 0.45) + ledLevel * 1.3;
+    const warm = (period === 'night' ? 1.7 : period === 'day' ? 0.2 : 0.45) + ledLevel * 1.3;
     model.warmLeds.forEach((mat) => {
       mat.emissiveIntensity = THREE.MathUtils.damp(mat.emissiveIntensity, warm, 6, d);
     });
@@ -262,6 +335,14 @@ export function HouseV2({ mode, xray: forcedXray }: { mode: 'lab' | 'show'; xray
 
     if (mode !== 'lab') return;
     const sim = useSim.getState();
+
+    // Botões afundam enquanto pressionados (mouse ou roteiro de automações).
+    for (const [btn, down] of [[model.btnL, held.current.L || sim.sensors.btnL], [model.btnR, held.current.R || sim.sensors.btnR]] as const) {
+      if (!btn) continue;
+      const k = THREE.MathUtils.damp(btn.userData.press ?? 0, down ? 1 : 0, 28, d);
+      btn.userData.press = k;
+      btn.position.copy(btn.userData.travel as THREE.Vector3).multiplyScalar(k);
+    }
 
     if (rainRef.current) {
       const amount = sim.env.rain;
@@ -394,6 +475,10 @@ export function HouseV2({ mode, xray: forcedXray }: { mode: 'lab' | 'show'; xray
               </mesh>
             ))}
           </group>
+          <RfidCard target={anchors.card} scale={anchors.readerScale} />
+          <ReaderPulse position={anchors.reader} scale={anchors.readerScale} />
+          {anchors.steam && <Droplets position={anchors.steam} rotation={FLAT} scale={anchors.steamScale} />}
+          <Visitor path={anchors.visitor} scale={1.25} />
           <mesh ref={pirRef} geometry={pirGeo} visible={false} raycast={() => {}}>
             <meshBasicMaterial ref={pirMat} color="#7eb6ff" transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
           </mesh>

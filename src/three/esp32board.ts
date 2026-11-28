@@ -7,7 +7,11 @@ const PIN = 0.0031;
 
 const MATCH = /^(ESP32PLUS_|ESP32__)/;
 
-function pcbTexture() {
+export const ESP32_TOP_PINS = ['VIN', 'GND', 'D13', 'D12', 'D14', 'D27', 'D26', 'D25', 'D33', 'D32', 'D35', 'D34', 'VN', 'VP', 'EN'];
+export const ESP32_BOTTOM_PINS = ['3V3', 'GND', 'D15', 'D2', 'D4', 'RX2', 'TX2', 'D5', 'D18', 'D19', 'D21', 'RX0', 'TX0', 'D22', 'D23'];
+
+/** `pinU`: posição de cada pino ao longo da placa, de 0 (lado do USB) a 1. */
+function pcbTexture(pinU: number[]) {
   const c = document.createElement('canvas');
   c.width = 1024;
   c.height = 552;
@@ -22,13 +26,11 @@ function pcbTexture() {
     g.lineTo(430, 90 + ((i * 47) % 80));
     g.stroke();
   }
-  const top = ['VIN', 'GND', 'D13', 'D12', 'D14', 'D27', 'D26', 'D25', 'D33', 'D32', 'D35', 'D34', 'VN', 'VP', 'EN'];
-  const bot = ['3V3', 'GND', 'D15', 'D2', 'D4', 'RX2', 'TX2', 'D5', 'D18', 'D19', 'D21', 'RX0', 'TX0', 'D22', 'D23'];
   g.fillStyle = '#f4f4f4';
   g.font = '600 20px sans-serif';
   g.textAlign = 'center';
-  top.forEach((label, i) => g.fillText(label, 150 + i * 54, 36));
-  bot.forEach((label, i) => g.fillText(label, 150 + i * 54, 530));
+  ESP32_TOP_PINS.forEach((label, i) => g.fillText(label, pinU[i] * 1024, 36));
+  ESP32_BOTTOM_PINS.forEach((label, i) => g.fillText(label, pinU[i] * 1024, 530));
   g.font = '700 26px sans-serif';
   g.fillText('EN', 78, 150);
   g.fillText('BOOT', 78, 430);
@@ -73,15 +75,30 @@ function moduleTexture() {
   return tex;
 }
 
-const maps = { pcb: null as THREE.CanvasTexture | null, mod: null as THREE.CanvasTexture | null };
+const maps = { pcb: new Map<string, THREE.CanvasTexture>(), mod: null as THREE.CanvasTexture | null };
 
-function makeEsp32Board() {
-  if (!maps.pcb) maps.pcb = pcbTexture();
+export interface DevkitOptions {
+  /** Distância entre pinos vizinhos (m). Padrão: o que cabe na placa da maquete. */
+  pitch?: number;
+  /** Largura da placa (m); as fileiras de pinos ficam a 1,3 mm da borda. */
+  width?: number;
+}
+
+/** Posição x (m) de cada um dos 15 pinos de uma fileira. */
+export function devkitPinX(pitch = (L - 0.0084) / 14) {
+  return Array.from({ length: 15 }, (_, i) => (i - 7) * pitch);
+}
+
+/** Placa ESP32 DevKit (WROOM-32) com 2×15 pinos, em metros, com a face de cima em +y. */
+export function makeEsp32Board({ pitch, width = W }: DevkitOptions = {}) {
+  const pinX = devkitPinX(pitch);
+  const key = `${pinX[1] - pinX[0]}`;
+  if (!maps.pcb.has(key)) maps.pcb.set(key, pcbTexture(pinX.map((x) => x / L + 0.5)));
   if (!maps.mod) maps.mod = moduleTexture();
   const group = new THREE.Group();
   group.name = 'ESP32__Devkit';
 
-  const pcbMat = new THREE.MeshStandardMaterial({ map: maps.pcb, color: '#ffffff', roughness: 0.62, metalness: 0.08 });
+  const pcbMat = new THREE.MeshStandardMaterial({ map: maps.pcb.get(key)!, color: '#ffffff', roughness: 0.62, metalness: 0.08 });
   const black = new THREE.MeshStandardMaterial({ color: '#1a1a1a', roughness: 0.5, metalness: 0.15 });
   const silver = new THREE.MeshStandardMaterial({ color: '#c5ccd2', roughness: 0.32, metalness: 0.85 });
   const gold = new THREE.MeshStandardMaterial({ color: '#d7b15a', roughness: 0.34, metalness: 0.9 });
@@ -98,7 +115,7 @@ function makeEsp32Board() {
     return mesh;
   };
 
-  add('PCB', new THREE.BoxGeometry(L, T, W), pcbMat, 0, PIN + T / 2, 0);
+  add('PCB', new THREE.BoxGeometry(L, T, width), pcbMat, 0, PIN + T / 2, 0);
   add('USB', new THREE.BoxGeometry(0.0072, 0.0032, 0.0082), silver, -L / 2 - 0.0016, PIN + 0.0022, 0);
   add('USBSlot', new THREE.BoxGeometry(0.0012, 0.0014, 0.0054), black, -L / 2 - 0.005, PIN + 0.0022, 0);
   add('EN', new THREE.CylinderGeometry(0.0015, 0.0015, 0.0013, 16), button, -L / 2 + 0.0065, PIN + T + 0.0007, -0.0065);
@@ -110,11 +127,10 @@ function makeEsp32Board() {
   add('Antenna', new THREE.BoxGeometry(0.0042, 0.00035, 0.016), gold, 0.0202, PIN + T + 0.0003, 0);
 
   const pinGeo = new THREE.BoxGeometry(0.00105, PIN, 0.00105);
-  for (let i = 0; i < 15; i++) {
-    const x = -L / 2 + 0.0042 + i * (L - 0.0084) / 14;
-    add(`PinT${i}`, pinGeo, gold, x, PIN / 2, -W / 2 + 0.0013);
-    add(`PinB${i}`, pinGeo, gold, x, PIN / 2, W / 2 - 0.0013);
-  }
+  pinX.forEach((x, i) => {
+    add(`PinT${i}`, pinGeo, gold, x, PIN / 2, -width / 2 + 0.0013);
+    add(`PinB${i}`, pinGeo, gold, x, PIN / 2, width / 2 - 0.0013);
+  });
   return group;
 }
 

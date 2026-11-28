@@ -11,10 +11,13 @@ Python do SecureBase; o navegador não acessa o Supabase diretamente.
 - Three.js e React Three Fiber para a cena 3D.
 - Zustand para estado do simulador; ECharts para gráficos.
 - `src/sim/`: domínio e estado do simulador, firmware, hardware, sensores,
-  eventos e ligações. 
+  eventos e ligações; `src/sim/notifications.ts` guarda os avisos da casa
+  exibidos no sino (`src/ui/Notifications.tsx`).
 - `src/ui/`: telas e componentes de interface; `src/ui/session.ts` coordena o
   estado da sessão exibido pela interface.
-- `src/three/`: cena 3D, componentes de renderização e integração dos modelos.
+- `src/three/`: cena 3D, componentes de renderização e integração dos modelos;
+  `src/three/spotlight.ts` enquadra a câmera num módulo e calcula o destaque
+  usado pelo tour.
 - `src/auth/`: cliente HTTP da API, tipos de autenticação e utilitários de tema
   e armazenamento local.
 - `src/optimization/`: tipos, estado (Zustand) e regras puras do laboratório
@@ -23,8 +26,9 @@ Python do SecureBase; o navegador não acessa o Supabase diretamente.
 - `src/main.tsx`: ponto de entrada React; carrega tema e estilos globais e monta
   a aplicação.
 - `public/`: imagens, modelos e outros recursos estáticos.
-- `scripts/generate_protoboard.mjs`: gera o modelo da protoboard usado no
-  desenvolvimento e no build.
+- `src/three/protoboardModel.ts`: monta a bancada da página Protoboard
+  (placa de 830 pontos, ESP32 DevKit, módulos reais do kit e jumpers) a partir
+  de `public/models/componentes_casa_premium_v02.glb`.
 
 A estrutura separa responsabilidades por áreas do frontend: simulação,
 apresentação, renderização 3D e comunicação com a API. A interface compõe essas
@@ -64,6 +68,44 @@ Abra `http://localhost:5173`. A simulação roda no navegador; para entrar na
 aplicação e acessar suas telas, o cadastro, o login e a validação da sessão
 dependem da API SecureBase em execução.
 
+## Laboratório
+
+A página **Laboratório** mostra a casa de madeira do kit (**V1**) ou a maquete
+premium (**V2**) com o firmware rodando no navegador.
+
+- **Dia**, **Tarde** e **Noite** mudam céu, luz e chão da cena; o período
+  também entra na temperatura simulada da casa.
+- **Rodar automações** executa em sequência, na casa aberta, cada automação do
+  firmware 00 · Smart Home: presença acende a luz, cartão RFID autorizado e
+  negado, senha Morse, campainha, chuva fechando a janela, calor ligando o
+  ventilador, alarme de gás e comandos do app. Se outro firmware estiver
+  gravado, o 00 é gravado antes. A câmera enquadra o módulo de cada passo e, na
+  V2, liga o Raio-X para os que ficam dentro da casa; o painel mostra o passo
+  atual, o que observar e a lista de passos. No fim (ou em **Parar**), ambiente
+  e ajustes do app voltam ao que estavam. O roteiro fica em `src/sim/autodemo.ts`.
+- **Ver Guia** abre um tour pelos componentes: a câmera enquadra cada módulo, um
+  destaque o marca na cena e o cartão traz pino, peça e função. `←`/`→` navegam
+  e `Esc` sai.
+
+A página **Protoboard** monta a mesma ligação numa bancada em escala real: placa
+de 830 pontos, ESP32 DevKit sobre a canaleta e os módulos do kit ligados por
+jumpers aos pinos usados pelo firmware. Servos, ventilador, LED e LCD acompanham
+o estado da simulação.
+
+Em **Laboratório**, **Protoboard** e **Otimização**, a alça na divisa entre a
+cena e o painel da direita minimiza o painel. A escolha fica salva no navegador
+para cada página.
+
+### Notificações
+
+O sino no cabeçalho lista os avisos gerados pelo firmware: gás detectado e
+dissipado, chuva, movimento, campainha, porta aberta por cartão ou senha, cartão
+não autorizado e senha Morse errada. Avisos iguais repetidos em até 8 s viram um
+só, e a lista guarda os 50 mais recentes. Abrir o sino marca tudo como lido. Se
+você permitir as notificações do navegador (botão **Ativar** no sino), os alertas
+de gás e de cartão não autorizado e o aviso de chuva aparecem também fora da
+página.
+
 ## Laboratório de otimização
 
 A página **Otimização** reutiliza a maquete 3D (`HouseV2`, com paredes
@@ -85,6 +127,8 @@ o menu as esconde para os demais perfis e a API responde `403`.
 4. Em **3 · Resultado**, o resumo diz em linguagem simples o que foi escolhido.
    **Quanto quer gastar?** percorre as opções calculadas e mostra na maquete a
    melhor que cabe no valor; **Usar esta opção** e **Salvar** guardam a escolha.
+   Em **Sua configuração na maquete**, dê um nome e salve o posicionamento
+   atual; as **Configurações salvas** podem ser reabertas ou removidas.
 5. Para ajustar à mão, use **Posicionar**, **Mover** e **Remover** sobre os
    candidatos. Só os pontos em que a ferramenta tem efeito ficam destacados, a
    instrução aparece na cena, `Esc` cancela e **Desfazer** (`Ctrl+Z`) volta a
@@ -149,10 +193,11 @@ npm run build
 npm run preview
 ```
 
-`npm test` executa os testes unitários com Vitest (regras de dominância,
-ordenação, escolha da melhor opção, filtros e edição da configuração manual). O
-build gera o modelo da protoboard, verifica os tipos com `tsc -b` e compila
-para produção com Vite. O workflow
+`npm test` executa os testes unitários com Vitest: cada lição de firmware
+gravada na placa simulada, o roteiro de automações, as notificações, o
+laboratório de rede, o filtro do analisador de pacotes, o movimento da cena e as
+regras da otimização (dominância, ordenação, melhor opção e edição manual). O
+build verifica os tipos com `tsc -b` e compila para produção com Vite. O workflow
 [`frontend-ci.yml`](./.github/workflows/frontend-ci.yml) executa `npm ci`,
 `npm test` e `npm run build` em pushes e pull requests, confere o tamanho do
 pacote inicial (`scripts/check_bundle.mjs`) e guarda o `dist/` como artefato;

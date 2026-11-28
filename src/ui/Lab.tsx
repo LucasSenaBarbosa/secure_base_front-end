@@ -1,16 +1,18 @@
 import {
-  Bell, BellOff, CloudRain, Crosshair, DoorOpen, Droplets, Eye, Fan, Flame, Gauge, Lightbulb, Moon, Music,
-  PersonStanding, Radio, RotateCw, Scan, Sparkles, Square, Sun, Thermometer, UserRound, Volume2, VolumeX, Wind, AppWindow,
+  Bell, BellOff, Check, ChevronDown, CloudRain, Crosshair, DoorOpen, Droplets, Eye, Fan, Flame, Gauge, Lightbulb, Moon, Music,
+  PersonStanding, Play, Radio, RotateCw, Scan, Sparkles, Square, Sun, Sunset, Thermometer, UserRound, Volume2, VolumeX, Wind, AppWindow, X, Zap,
 } from 'lucide-react';
 import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { DockToggle, useDockMin } from './DockToggle';
 import { useShallow } from 'zustand/react/shallow';
 import { enableAudio } from '../sim/audio';
+import { DEMO_STEPS, runAutomations } from '../sim/autodemo';
 import { firmwareById } from '../sim/firmware';
 import { CARDS, INTERIOR_MODULES, MODULES, MORSE_PASSWORD, SONGS, moduleById } from '../sim/hardware';
 import { notificationPermission, notificationsSupported, requestRainNotifications } from '../sim/notifications';
 import { LCD_H, LCD_W, drawLcd } from '../sim/lcd';
 import { useSim } from '../sim/store';
-import type { Cmd, RgbMode, SongId } from '../sim/types';
+import type { Cmd, DayPeriod, RgbMode, SongId } from '../sim/types';
 import { Scene } from '../three/Scene';
 import { guideBox } from '../three/spotlight';
 import { Toggle } from './bits';
@@ -119,8 +121,72 @@ function Tour({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Painel do roteiro que roda todas as automações em sequência (v1 ou v2). */
+function AutoDemo({ onClose }: { onClose: () => void }) {
+  const [index, setIndex] = useState(-1);
+  const [result, setResult] = useState<'running' | 'done' | 'stopped' | 'error'>('running');
+  const stop = useRef<AbortController | null>(null);
+  const model = useSim((s) => s.ui.model);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    let alive = true;
+    stop.current = ctrl;
+    setIndex(-1);
+    setResult('running');
+    runAutomations({ signal: ctrl.signal, onStep: (i) => alive && setIndex(i) })
+      .then((r) => alive && setResult(r))
+      .catch(() => alive && setResult('error'));
+    return () => {
+      alive = false;
+      ctrl.abort();
+    };
+  }, []);
+
+  const step = index >= 0 ? DEMO_STEPS[index] : null;
+  const running = result === 'running';
+  const done = (i: number) => result === 'done' || i < index;
+  const [open, setOpen] = useState(false);
+  const title = running
+    ? step?.title ?? 'Preparando o firmware 00 · Smart Home…'
+    : result === 'done' ? 'Todas as automações rodaram'
+      : result === 'stopped' ? 'Demonstração interrompida'
+        : 'Não foi possível concluir a demonstração';
+  const hint = running ? step?.hint : result === 'error' ? undefined : 'Ambiente e ajustes do app voltaram ao que estavam antes.';
+  return (
+    <div className={open ? 'auto-demo open' : 'auto-demo'} role="region" aria-label={`Automações · casa ${model.toUpperCase()}`} aria-live="polite">
+      <div className="auto-demo-row">
+        <span className="auto-demo-count" title={`Automações · casa ${model.toUpperCase()}`}>
+          {running && step ? `${index + 1}/${DEMO_STEPS.length}` : result === 'done' ? <Check size={14} /> : <Zap size={14} />}
+        </span>
+        <div className="auto-demo-now">
+          <b>{title}</b>
+          {hint && <p>{hint}</p>}
+        </div>
+        <button className="auto-demo-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={open ? 'Esconder passos' : 'Mostrar passos'} title={open ? 'Esconder passos' : 'Mostrar passos'}>
+          <ChevronDown size={15} />
+        </button>
+        {running
+          ? <button className="auto-demo-stop" onClick={() => stop.current?.abort()}><Square size={12} /> Parar</button>
+          : <button className="auto-demo-stop" onClick={onClose} aria-label="Fechar demonstração"><X size={14} /></button>}
+      </div>
+      <div className="auto-demo-bar"><i style={{ width: `${result === 'done' ? 100 : (Math.max(0, index) / DEMO_STEPS.length) * 100}%` }} /></div>
+      {open && (
+        <ol>
+          {DEMO_STEPS.map((item, i) => (
+            <li key={item.id} className={i === index && running ? 'on' : done(i) ? 'ok' : ''}>
+              {done(i) ? <Check size={12} /> : <span>{i + 1}</span>} {item.title}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 const Stage = memo(function Stage() {
   const [tour, setTour] = useState(false);
+  const [demo, setDemo] = useState(0);
   const board = useSim((s) => s.board);
   return (
     <section className="stage">
@@ -128,19 +194,26 @@ const Stage = memo(function Stage() {
         <Scene />
         {tour && board === 'running' && <Tour onClose={() => setTour(false)} />}
       </div>
-      <StageChrome tour={tour} setTour={setTour} />
+      <StageChrome tour={tour} setTour={setTour} demo={demo > 0} startDemo={() => setDemo((n) => n + 1)} />
+      {demo > 0 && <AutoDemo key={demo} onClose={() => setDemo(0)} />}
     </section>
   );
 });
 
-function StageChrome({ tour, setTour }: { tour: boolean; setTour: (on: boolean) => void }) {
+const PERIODS: { id: DayPeriod; label: string; icon: typeof Sun }[] = [
+  { id: 'day', label: 'Dia', icon: Sun },
+  { id: 'dusk', label: 'Tarde', icon: Sunset },
+  { id: 'night', label: 'Noite', icon: Moon },
+];
+
+function StageChrome({ tour, setTour, demo, startDemo }: { tour: boolean; setTour: (on: boolean) => void; demo: boolean; startDemo: () => void }) {
   const ui = useSim((s) => s.ui);
   const setUi = useSim((s) => s.setUi);
   const focus = useSim((s) => s.focus);
   const board = useSim((s) => s.board);
   const firmwareId = useSim((s) => s.firmwareId);
   const muted = useSim((s) => s.settings.muted);
-  const night = useSim((s) => s.env.night);
+  const period = useSim((s) => s.env.period);
   const flash = useThrottled((s) => s.flashProgress, 100);
   const live = useThrottled(
     (s) => ({
@@ -162,7 +235,12 @@ function StageChrome({ tour, setTour }: { tour: boolean; setTour: (on: boolean) 
         <span className="stage-top-right">
           <span className="stage-fw">{fw.index} · {fw.title}</span>
           {!tour && (
-            <button className="guide-launch" disabled={board !== 'running'} onClick={() => setTour(true)}>
+            <button className="guide-launch alt" disabled={demo} onClick={startDemo} title="Roda presença, RFID, senha Morse, campainha, chuva, calor, gás e app em sequência">
+              <Play size={15} /> Rodar automações
+            </button>
+          )}
+          {!tour && (
+            <button className="guide-launch" disabled={board !== 'running' || demo} onClick={() => setTour(true)}>
               <Sparkles size={15} /> Ver Guia
             </button>
           )}
@@ -170,8 +248,8 @@ function StageChrome({ tour, setTour }: { tour: boolean; setTour: (on: boolean) 
       </div>
       <div className="stage-tools">
         <div className="tool-group" role="group" aria-label="Versão da casa">
-          <button className={ui.model === 'v1' ? 'on' : ''} onClick={() => { setUi({ model: 'v1' }); focus('home'); }}>V1</button>
-          <button className={ui.model === 'v2' ? 'on' : ''} onClick={() => { setUi({ model: 'v2' }); focus('home'); }}>V2</button>
+          <button className={ui.model === 'v1' ? 'on' : ''} onClick={() => { setUi({ model: 'v1' }); if (!demo) focus('home'); }}>V1</button>
+          <button className={ui.model === 'v2' ? 'on' : ''} onClick={() => { setUi({ model: 'v2' }); if (!demo) focus('home'); }}>V2</button>
         </div>
         <div className="tool-group">
           {(['home', 'front', 'back', 'side', 'top'] as const).map((id) => (
@@ -180,12 +258,18 @@ function StageChrome({ tour, setTour }: { tour: boolean; setTour: (on: boolean) 
             </button>
           ))}
         </div>
+        <div className="tool-group" role="group" aria-label="Período do dia">
+          {PERIODS.map(({ id, label, icon: Icon }) => (
+            <button key={id} className={period === id ? 'on' : ''} aria-pressed={period === id} onClick={() => useSim.getState().setEnv({ period: id })}>
+              <Icon size={14} /> {label}
+            </button>
+          ))}
+        </div>
         <div className="tool-group">
           <button className={ui.xray ? 'on' : ''} onClick={() => setUi({ xray: !ui.xray })}><Scan size={14} /> Raio-X</button>
           <button className={ui.exploded ? 'on' : ''} onClick={() => setUi({ exploded: !ui.exploded })}><Square size={14} /> Explodir</button>
           <button className={ui.sensorViz ? 'on' : ''} onClick={() => setUi({ sensorViz: !ui.sensorViz })}><Eye size={14} /> PIR</button>
           <button className={ui.autoRotate ? 'on' : ''} onClick={() => setUi({ autoRotate: !ui.autoRotate })}><RotateCw size={14} /> Órbita</button>
-          <button className={night ? 'on' : ''} onClick={() => useSim.getState().setEnv({ night: !night })}>{night ? <Moon size={14} /> : <Sun size={14} />} Noite</button>
           <button className={muted ? '' : 'on'} onClick={() => (muted ? enableAudio() : useSim.getState().setSettings({ muted: true }))}>
             {muted ? <VolumeX size={14} /> : <Volume2 size={14} />} Som
           </button>
@@ -478,9 +562,11 @@ export function Lab() {
   const [tab, setTab] = useState<'app' | 'world' | 'pins' | 'serial'>('app');
   const selected = useSim((s) => s.ui.selected);
   const mod = selected ? moduleById[selected] : null;
+  const [dockMin, toggleDock] = useDockMin('lab');
   return (
-    <div className="lab">
+    <div className={dockMin ? 'lab dock-min' : 'lab'}>
       <Stage />
+      <DockToggle min={dockMin} onToggle={toggleDock} />
       <aside className="dock">
         {mod && (
           <div className="sel-card">

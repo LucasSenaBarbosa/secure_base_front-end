@@ -98,6 +98,9 @@ export function InventoryPage() {
           );
         })}
       </div>
+      {items.length === 0 && (
+        <p className="dock-note">Nenhuma peça encontrada{q.trim() ? ` para "${q.trim()}"` : ''}{cat !== 'Todos' ? ` em ${cat}` : ''}.</p>
+      )}
     </div>
   );
 }

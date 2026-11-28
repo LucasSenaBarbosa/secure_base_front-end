@@ -167,7 +167,7 @@ export function OptimizationScene(props: SceneProps) {
         <HouseV2 mode="show" xray />
         <Environment preset="city" environmentIntensity={0.6} />
       </Suspense>
-      <Lights />
+      <Lights period="dusk" />
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.03, 0]}>
         <circleGeometry args={[7.5, 72]} />
         <meshStandardMaterial color="#0c1322" roughness={0.92} metalness={0.04} />
